@@ -1,0 +1,1 @@
+<resources><style name="Theme.Mobile" parent="android:Theme.Material.NoActionBar"><item name="android:windowBackground">#0C1113</item><item name="android:fontFamily">sans</item></style></resources>

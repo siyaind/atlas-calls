@@ -1,0 +1,1 @@
+{"name":"atlas-local","type":"module","private":true,"engines":{"node":">=24"},"scripts":{"test":"node --test *.test.mjs"},"dependencies":{"htmlparser2":"^10.1.0","ipaddr.js":"^2.5.0","onnxruntime-web":"^1.22.0","ws":"^8.23.2"}}

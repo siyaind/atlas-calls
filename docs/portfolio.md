@@ -1,0 +1,11 @@
+# Portfolio
+
+Open **Portfolio → Wallets**. Save one Solana public address, one EVM public address, or both. A saved Solana address takes precedence over the connected Solana wallet. Stopping the Solana watch restores the connected wallet, if available. EVM tracking is read-only. **Set holding** adds manual quantities separately, so entering a wallet position again counts it twice.
+
+The EVM watch covers Ethereum, Base, BNB Chain, Polygon, Arbitrum, Optimism, Avalanche, Stable, Robinhood, Linea, Arc, Monad, Unichain, ZkSync, World Chain and HyperEVM. Solana is queried separately. Addresses are sent to CoinGecko for [wallet balances](https://docs.coingecko.com/reference/wallet-token-balances). The backend fetches up to five pages of 100 assets per network group and flags partial totals if a request fails or holdings exceed that window. Unpriced positions stay visible outside the total. Select a network above the holdings list for its subtotal. The top card and chart cover the full portfolio.
+
+## History
+
+**Value** charts the actual USD estimates observed when a portfolio is read, including refreshes from risk and exposure screens. Each complete, fully priced result replaces the previous reading within the same 15-minute window. No observation is fabricated for gaps. The chart shows up to 90 days, and the server retains observations for up to 366 days, pruning older entries on the next complete reading. Histories are separated by device and wallet combination. Adding or removing manual holdings changes the balance. Changes include transfers and edits, so they can differ from investment returns.
+
+**7D, 30D and 90D** backtest today's quantities over completed UTC days. The server selects the ten largest positively valued asset IDs with a usable quantity, combines positions that reference the same CoinGecko asset, and takes the last available quote per day. It omits incomplete series. Displayed coverage measures the included portion of currently priced value. The result assumes unchanged quantities and excludes cash flows, fees, taxes and income. Token prices for this calculation follow their listed CoinGecko IDs, so they can differ from a specific pool price. Exchange snapshots remain separate under **Risk & yield**.
