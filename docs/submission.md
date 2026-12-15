@@ -1,10 +1,10 @@
 # Atlas Calls · Seeker track
 
-**Which token tips were worth following?** A trader gets a tip in a chat, shares it into Atlas, checks the market and records a forecast before the result is known. Atlas later compares the call with SOL or USD. The trader can see how often each private source was right, including the times sitting out would have been the better call.
+**A daily crypto market companion for Android.** Atlas connects wallet tracking, portfolio exposure, token research, discovery, alerts and Solana swap comparison. Signed paper calls add a record of decisions and their outcomes.
 
-[Project](https://atlascalls.xyz) · [Public APK](https://atlascalls.xyz/Atlas-Calls.apk) · [Source](https://github.com/siyaind/atlas-calls) · [Setup](../README.md) · [Track requirements](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data)
+[Project](https://atlascalls.xyz) · [Public APK](https://atlascalls.xyz/Atlas-Calls.apk) · [Source](https://github.com/siyaind/atlas-calls) · [Video (2:59)](https://youtu.be/jU1giwmOUmk) · [Setup](../README.md) · [Track requirements](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data)
 
-The walkthrough uses **Android 1.8.0, build 14** and the production API. It was recorded on an Android emulator with Solana Mobile Fake Wallet. A physical Seeker is optional under the [track rules](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data/).
+The current release is **Android 1.8.1, build 15**. The 2:59 feature demo combines recordings from 1.8.0 and the 1.8.1 finance fix against the production API. It was recorded on an Android emulator with Solana Mobile Fake Wallet. A physical Seeker is optional under the [track rules](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data/).
 
 ## Try it with an empty wallet
 
@@ -39,23 +39,14 @@ The native Kotlin and Jetpack Compose app is based on the **Kotlin Compose Minim
 - Android sharing, the camera, home-screen widgets and scheduled review notifications connect a chat tip with its later result. Delivery depends on device settings, network access and background scheduling.
 - [Swap comparison](swap.md) is optional. The empty test wallet received three indicative quotes. It had no spendable balance and the recording contains no trade.
 
-## Demo walkthrough
+## Feature demo
 
-| Video time | What to look for |
-| --- | --- |
-| 0:00–0:24 | An example forecast arrives as a screenshot. On-device text recognition lets the trader review the text before sending it. |
-| 0:24–0:46 | Multiple listings share the BTC ticker. Choose Bitcoin, inspect the seven-day range, add it to the watchlist and save a price alert. |
-| 0:46–0:59 | Ask Atlas shows tested resistance, funding rates and open interest. |
-| 0:59–1:12 | Set a one-hour BTC versus SOL forecast and label the source privately. |
-| 1:12–1:39 | Fake Wallet verifies Atlas, signs the login and then signs the separate paper decision. The active record shows the entry and review time. |
-| 1:39–1:55 | A separate historical replay compares an earlier hour. BTC fell 0.45% and SOL fell 0.28%. BTC trailed by 0.17 percentage points. This replay is excluded from accuracy. |
-| 1:55–2:08 | Smart Swap compares three quotes for 10 USDC to SOL. No transaction is signed. |
-| 2:08–2:30 | Pin news and price levels to the Android home screen. Tap the Bitcoin level to reopen the market view. |
+The current 2:59 video covers wallets and portfolio exposure, token analysis and Ask Atlas, Megafilter, scanning, watchlists and alerts, RWA comparisons and calendars, swap quotes and wallet signing, calls and community, financial tools, widgets, and privacy settings. [Watch on YouTube](https://youtu.be/jU1giwmOUmk).
 
 ## Release and submission checks
 
-- The production API, public APK, checksum and signing certificate matched 1.8.0 on 15 December 2026. Both clean installation and the update from 1.7.1 were exercised.
+- Version 1.8.0 passed production API, APK, checksum and signing certificate checks on 15 December 2026, including clean installation and update from 1.7.1. The current 1.8.1 release fixes finance-tab switching; the emulator regression check passed and the production API reports build 15.
 - The signed release connected through Mobile Wallet Adapter on an emulator. Fake Wallet verified the domain, signed the login and signed a separate one-hour BTC versus SOL decision. Atlas accepted it as active.
-- The recording uses an example note, a private test source label and actual screens from the installed app. Waiting time is shortened. Historical replay appears after the signing sequence for explanation.
+- The feature recording uses illustrative manual holdings, a public example wallet and actual screens from the installed app. Quote previews demonstrate comparison without executing a trade.
 - 163 backend tests, 24 Android unit tests and 12 emulator tests passed. The release was checked for common credential patterns. The README includes the setup, example configuration, integrations, hackathon work and four screenshots.
 - The walkthrough demonstrates a test wallet. Physical Seeker behavior and funded execution on this particular build have not been verified.
