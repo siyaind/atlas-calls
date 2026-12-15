@@ -18,6 +18,20 @@ class AuditReleaseTest {
         ui.waitForIdle()
     }
 
+    @Test fun financeTabsKeepEachResponseWithItsOwnLayout(){
+        assumeTrue(InstrumentationRegistry.getArguments().getString("auditLive")=="true")
+        ui.onNodeWithText("Portfolio").performClick()
+        ui.onNodeWithText("Risk & yield").performScrollTo().performClick()
+        ui.waitUntil(45000){ui.onAllNodesWithText("Priced long positions",substring=true).fetchSemanticsNodes().isNotEmpty()}
+        repeat(3){
+            ui.onNodeWithText("Yield",useUnmergedTree=true).performClick()
+            ui.onNodeWithText("Asset, protocol or chain").assertExists()
+            ui.onNodeWithText("Exchanges",useUnmergedTree=true).performClick()
+            ui.onNodeWithText("Risk",useUnmergedTree=true).performClick()
+            ui.waitUntil(45000){ui.onAllNodesWithText("Priced long positions",substring=true).fetchSemanticsNodes().isNotEmpty()}
+        }
+    }
+
     @Test fun pickerBackAndRecreationKeepPaperDecision(){
         ui.onNodeWithText("Calls").performClick()
         ui.onNodeWithText("New call").performScrollTo().performClick()

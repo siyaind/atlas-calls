@@ -6,7 +6,7 @@
   "functions":{"api/index.mjs":{"maxDuration":60,"includeFiles":"{lib/*.mjs,lib/local/minilm/weights.onnx,lib/local/minilm/vocab.txt,node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm,node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs}"}},
   "rewrites":[{"source":"/.well-known/assetlinks.json","destination":"/api/association"},{"source":"/markets","destination":"/markets.html"},{"source":"/api/:path*","destination":"/api/index?atlasroute=:path*"}],
   "headers":[
-    {"source":"/Atlas-Calls.apk","headers":[{"key":"Content-Type","value":"application/vnd.android.package-archive"},{"key":"Content-Disposition","value":"attachment; filename=Atlas-Calls-1.8.0.apk"}]},
+    {"source":"/Atlas-Calls.apk","headers":[{"key":"Content-Type","value":"application/vnd.android.package-archive"},{"key":"Content-Disposition","value":"attachment; filename=Atlas-Calls-1.8.1.apk"}]},
     {"source":"/(.*)","headers":[{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"Referrer-Policy","value":"no-referrer"},{"key":"X-Frame-Options","value":"DENY"}]}
   ]
 }

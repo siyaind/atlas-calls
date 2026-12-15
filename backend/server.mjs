@@ -29,7 +29,7 @@ async function handle(req){
  if(!['GET','POST'].includes(req.method)||req.headers.origin)fail(403,'Local app requests only')
  const url=new URL(req.url,'http://localhost')
  const path=url.pathname
- if(path==='/health')return {ok:true,build:2,release:'1.8.0',androidBuild:14,modules:modules.length,market:process.env.COINGECKO_API_KEY?'configured':'public'}
+ if(path==='/health')return {ok:true,build:2,release:'1.8.1',androidBuild:15,modules:modules.length,market:process.env.COINGECKO_API_KEY?'configured':'public'}
  if(path==='/notifications/dispatch'){
   if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)fail(401,'Unauthorized')
   return inbox.dispatch({db,cg,price,ai,fail,method:'GET',body:{},q:{}},modules)

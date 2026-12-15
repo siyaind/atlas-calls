@@ -4,9 +4,9 @@
 
 [**Download the Android APK**](https://atlascalls.xyz/Atlas-Calls.apk) · [Website](https://atlascalls.xyz/) · [APK checksum](https://atlascalls.xyz/apk.sha256) · [Judge walkthrough](docs/submission.md)
 
-**Android 1.8.0 · Build 14 · Kotlin and Jetpack Compose · Android 8+**
+**Android 1.8.1 · Build 15 · Kotlin and Jetpack Compose · Android 8+**
 
-Version 1.8 adds opt-in Firebase delivery, [token unlock schedules](docs/unlocks.md) and [issuer earnings dates](docs/earnings.md). The calendars cover selected assets. Estimated dates, monthly windows and maximum amounts are labeled separately. Production continues to use private Vercel Blob storage with batched writes for eligible requests.
+Version 1.8.1 fixes a crash when switching finance tabs. Version 1.8 adds opt-in Firebase delivery, [token unlock schedules](docs/unlocks.md) and [issuer earnings dates](docs/earnings.md). The calendars cover selected assets. Estimated dates, monthly windows and maximum amounts are labeled separately. Production continues to use private Vercel Blob storage with batched writes for eligible requests.
 
 This is the source version. The APK and checksum links point to the latest published build. Check **Settings** for the installed version.
 

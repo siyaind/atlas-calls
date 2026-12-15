@@ -58,7 +58,7 @@ export default async function handler(req,res){
   delete q.atlasroute
   const method=req.method
   if(!['GET','POST'].includes(method)||req.headers.origin&&!['https://atlascalls.xyz','https://atlas-calls-two.vercel.app'].includes(req.headers.origin))fail(403,'Unsupported request')
-  if(path==='/health')return res.json({ok:true,build:2,release:'1.8.0',androidBuild:14,modules:modules.length,market:!!process.env.COINGECKO_API_KEY,storage:!!process.env.BLOB_READ_WRITE_TOKEN})
+  if(path==='/health')return res.json({ok:true,build:2,release:'1.8.1',androidBuild:15,modules:modules.length,market:!!process.env.COINGECKO_API_KEY,storage:!!process.env.BLOB_READ_WRITE_TOKEN})
   if(path==='/icon'){
    const icon=await thumbnail(q.url).catch(()=>null)
    if(!icon)fail(404,'Image unavailable')

@@ -84,6 +84,7 @@ fun FinanceScreen(app:Atlas) {
             FinanceChips(listOf("Solana","All chains","Saved"),scope){scope=it}
         }
         val report=response
+        val reportTab=tab
         if(tab==3)key(app.wallet.address){FinanceRecords(app)}
         else if(status.isNotEmpty()){
             Caption(status)
@@ -92,7 +93,7 @@ fun FinanceScreen(app:Atlas) {
         else key(tab,report.optInt("page",1)){
             LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(vertical=12.dp),
                        verticalArrangement=Arrangement.spacedBy(12.dp)){
-                when(tab){
+                when(reportTab){
                     0 -> {
                         val rows=report.getJSONArray("rows").objects()
                         val total=report.getDouble("total")

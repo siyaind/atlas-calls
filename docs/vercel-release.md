@@ -2,6 +2,10 @@
 
 The Android release uses https://atlascalls.xyz/api. Debug builds use the local API. A clean repository checkout contains source and public verification metadata. Release signing material, APKs, private environment values and model weights are separate.
 
+## Version 1.8.1
+
+Build 15 fixes a finance-tab crash. A retained lazy-list builder could observe a new tab value while rendering the previous response. Capturing the tab alongside that response keeps each layout consistent. An emulator regression test repeatedly switches Risk, Yield and Exchanges after loading the risk response. The signed release was also checked against the live API.
+
 ## Version 1.8.0
 
 Build 14 adds [issuer earnings dates](earnings.md), [unlock calendars](unlocks.md), and [opt-in push delivery](notifications.md). Deploy the updated API before enabling the alert scheduler. Confirm the Android configuration matches the intended project without logging the response. Check an anonymous dispatch request returns HTTP 401 and confirm the authenticated workflow reports aggregate counts. Verify delivery and opt-out on a Google Play services installation.
