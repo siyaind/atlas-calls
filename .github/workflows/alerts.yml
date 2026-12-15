@@ -1,0 +1,45 @@
+name: Dispatch Atlas alerts
+
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+concurrency:
+  group: atlas-notification-dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: github.repository == 'siyaind/atlas-calls' && github.repository_id == '1495939278' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Dispatch due alerts
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          try {
+            const endpoint='https://atlascalls.xyz/api/notifications/dispatch'
+            const request=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL)
+            request.searchParams.set('audience',endpoint)
+            const oidc=await fetch(request,{
+              headers:{authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},
+              redirect:'error',signal:AbortSignal.timeout(15000)
+            })
+            if(!oidc.ok)throw Error()
+            const {value}=await oidc.json()
+            if(typeof value!=='string'||!value)throw Error()
+            const response=await fetch(endpoint,{
+              headers:{authorization:'Bearer '+value},
+              redirect:'error',signal:AbortSignal.timeout(65000)
+            })
+            if(!response.ok)throw Error()
+            const {checked,sent}=await response.json()
+            if(![checked,sent].every(Number.isSafeInteger)||sent<0||sent>checked||checked>5)throw Error()
+            console.log('checked='+checked+' sent='+sent)
+          } catch { process.exitCode=1 }
+          NODE

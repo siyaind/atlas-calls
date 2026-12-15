@@ -128,13 +128,34 @@ class WidgetSetup:ComponentActivity(){
                     Caption("Calendar sources")
                     SwitchLine("US inflation and employment",c.optBoolean("bls",true)){put("bls",it)}
                     SwitchLine("Federal Reserve",c.optBoolean("fed",true)){put("fed",it)}
-                    val unlocks=produceState<Boolean?>(null){value=attempt{request("/intelligence/unlocks").optBoolean("enabled")}?:false}.value
-                    if(unlocks==true||c.optBoolean("unlocks"))SwitchLine("Token unlocks",c.optBoolean("unlocks")){put("unlocks",it)}
-                    else if(unlocks==false)Caption("Token unlocks unavailable")
+                    SwitchLine("Token unlocks",c.optBoolean("unlocks")){put("unlocks",it)}
+                    if(c.optBoolean("unlocks")){
+                        val feed=produceState<JSONObject?>(null){value=attempt{request("/intelligence/unlocks")}?:JSONObject()}.value
+                        if(feed==null)Caption("Checking unlock schedules…")
+                        else if(!feed.optBoolean("enabled"))Caption("Token unlocks unavailable")
+                        else {
+                            Caption(listOf(feed.text("source"),feed.text("note")).filter{it.isNotBlank()}.joinToString(" · "))
+                            if(feed.optBoolean("stale"))Caption("Cached schedule · Alerts paused for stale entries")
+                            Caption("Timed alerts only · Monthly caps and undated times excluded")
+                        }
+                    }
                     SwitchLine("Stock earnings · RWA",earnings){put("earnings",it)}
                     if(earnings&&selected?.type=="rwa"){
-                        val available=produceState<Boolean?>(null,selected.id){value=attempt{request("/rwa/compare?id="+enc(selected.id)).optJSONObject("calendar")!=null}?:false}.value
-                        if(available==false)Caption("Earnings calendar unavailable")
+                        val info=produceState<JSONObject?>(null,selected.id){
+                            value=null
+                            value=attempt{request("/rwa/compare?id="+enc(selected.id)).optJSONObject("calendar")}?:JSONObject()
+                        }.value
+                        if(info==null)Caption("Checking earnings…")
+                        else{
+                            val event=earningsRow(selected,info)
+                            if(event!=null)Caption(event.text("title")+" · "+event.text("hint"))
+                            Caption(info.text("coverage").ifBlank{"Earnings calendar unavailable"})
+                            if(event?.optBoolean("estimated")==true)Caption("Estimated dates · No reminder")
+                            val links=androidx.compose.ui.platform.LocalUriHandler.current
+                            info.text("url").takeIf{it.startsWith("https://")}?.let{url->
+                                TextButton({runCatching{links.openUri(url)}.onFailure{problem="Source unavailable"}}){Text("Issuer or provider ↗")}
+                            }
+                        }
                     }
                 }
                 WidgetKind.Futures->Options("Funding venue",mapOf("" to "Top venues","binance_futures" to "Binance","bybit" to "Bybit","okex_swap" to "OKX","hyperliquid" to "Hyperliquid"),c.text("venue")){put("venue",it)}

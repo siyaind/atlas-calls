@@ -128,6 +128,7 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
     }
     val data = result
     val exposure = holdings
+    val links = androidx.compose.ui.platform.LocalUriHandler.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -141,7 +142,9 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
         else {
             val asset = Asset.from(data.getJSONObject("asset"))
             val ref = data.optJSONObject("ref")
-            val event = data.optJSONObject("calendar")?.optJSONObject("event")
+            val calendar = data.optJSONObject("calendar")
+            val event = calendar?.optJSONObject("event")
+
             val products = data.getJSONArray("products").objects()
             val eligible = products.filter { !solanaOnly || it.getJSONObject("asset").optString("address").isNotBlank() }
             val comparable = eligible.count { freshGap(it,ref) }
@@ -177,13 +180,23 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
                         if (ref.optBoolean("stale")) Text("Stale reference", color = Coral, fontSize = 13.sp)
                     }
                     RwaSpread(app, id, data, ref, rules, "") { refresh++ }
-                    if (event != null) {
+                    if (data.optString("kind") == "stock") {
                         HorizontalDivider(color = Line)
-                        Caption("Next earnings  ·  Finnhub")
-                        Text("${event.getString("date")}  ${event.optString("period")}", color = Ink)
-                        if (!event.isNull("epsEstimate")) Caption("Estimated EPS  ${event.optDouble("epsEstimate")}")
-                    } else if (data.optString("kind") == "stock") {
-                        Caption(if (data.isNull("calendar")) "Earnings unavailable" else "No scheduled earnings in 90 days")
+                        val source=calendar?.text("source").orEmpty()
+                        if(event!=null){
+                            val label=if(event.optBoolean("estimated",true))"Estimated earnings date" else "Scheduled earnings"
+                            Caption(listOf(label,source).filter{it.isNotBlank()}.joinToString(" · "))
+                            Text(earningsDateLabel(asset,event),color=Ink)
+                            event.num("epsEstimate")?.let { eps ->
+                                Caption("Estimated EPS · $eps · "+calendar?.text("epsSource").orEmpty().ifBlank{source})
+                            }
+                        }else Caption("Stock earnings")
+                        Caption(calendar?.text("coverage").orEmpty().ifBlank{"Earnings unavailable"})
+                        calendar?.text("url")?.takeIf{it.startsWith("https://")}?.let{url->
+                            TextButton({runCatching{links.openUri(url)}.onFailure{app.message("Source unavailable")}}){
+                                Text(if(event!=null)"View source ↗" else "Investor relations ↗")
+                            }
+                        }
                     }
                 }
             }

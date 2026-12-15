@@ -180,10 +180,10 @@ import org.json.JSONArray
             }
             val linked=pushAvailable==true&&p.getBoolean("registered",false)&&p.pushOn()
             if(enabled&&pushAvailable==true){
-                Toggle("Server push",linked){save{putBoolean("push",it)}}
-                if(p.pushOn()&&!linked)TextButton({save{putBoolean("push",false)}}){Text("Registration pending · Cancel")}
+                Toggle("Server push",p.pushOn()){value->save{putBoolean("push",value)}}
+                if(p.pushOn()&&!linked)TextButton({refreshInbox(c)}){Text("Registration pending · Retry")}
             }
-            Caption(if(!enabled)"Inbox only" else if(linked)"Push registered" else "Background checks · 15 min or longer")
+            Caption(if(!enabled)"Inbox only" else if(linked)"Push registered · Server checks every 5 min or longer" else "Background checks · 15 min or longer")
             p.getString("missing","")?.takeIf{it.isNotBlank()}?.let{Text("Unavailable · $it",color=Coral,fontSize=13.sp)}
             TextButton({system()}){Text("Android settings")}
         }

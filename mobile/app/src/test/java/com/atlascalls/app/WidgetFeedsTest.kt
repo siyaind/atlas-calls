@@ -53,4 +53,43 @@ class WidgetFeedsTest{
         assertTrue(eventHint(item,1).startsWith("In 1h 0m"))
         assertTrue(eventHint(item,3600001).startsWith("Due"))
     }
+    @Test fun unlockCapsNeverBecomeTimedEvents(){
+        val at=Instant.parse("2027-01-01T00:00:00Z").toEpochMilli()
+        val raw=JSONObject().put("precision","month").put("at",at).put("symbol","ZK")
+            .put("source","ZK Nation").put("amountType","maximum").put("amount",168000000)
+            .put("url","https://docs.zknation.io/").put("detail","Day unspecified")
+        val month=unlockRow(raw)!!
+        assertTrue(month.text("title").contains("up to"))
+        assertTrue(month.text("hint").startsWith("Jan 2027"))
+        assertEquals("https://docs.zknation.io/",month.text("link"))
+        assertFalse(month.has("event"))
+        assertFalse(calendarAlertDue(month,at-1,60000))
+        assertTrue(calendarVisible(month,at+86400000))
+        assertFalse(calendarVisible(month,Instant.parse("2027-02-01T00:00:00Z").toEpochMilli()))
+        val day=unlockRow(raw.put("precision","day"))!!
+        assertEquals("2027-01-01",day.text("dateOnly"))
+        assertTrue(calendarVisible(day,at+86399999))
+        assertFalse(calendarVisible(day,at+86400000))
+        assertFalse(calendarAlertDue(day,at,60000))
+        val exact=raw.put("precision","time").put("amountType","scheduled")
+        assertTrue(calendarAlertDue(unlockRow(exact)!!,at-1,60000))
+        assertFalse(calendarAlertDue(unlockRow(exact.put("stale",true))!!,at-1,60000))
+    }
+    @Test fun earningsUseIssuerDayAndEstimatesRemainSilent(){
+        val event=JSONObject().put("date","2026-12-17").put("estimated",false)
+        val data=JSONObject().put("event",event).put("source","Nike").put("status","scheduled")
+        val us=Asset("nike","NKE","Nike",type="rwa")
+        val row=earningsRow(us,data)!!
+        val midnight=Instant.parse("2026-12-17T05:00:00Z").toEpochMilli()
+        assertFalse(calendarAlertDue(row,midnight-1,3600000))
+        assertTrue(calendarAlertDue(row,midnight,3600000))
+        assertFalse(calendarVisible(row,midnight+86400000))
+        assertFalse(calendarAlertDue(earningsRow(us,data.put("status","estimated"))!!,midnight,3600000))
+        event.put("estimated",true)
+        assertFalse(calendarAlertDue(earningsRow(us,data.put("status","scheduled"))!!,midnight,3600000))
+        event.put("estimated",false)
+        val europe=earningsRow(us.copy(id="asml-holding-nv"),data)!!
+        assertTrue(calendarAlertDue(europe,midnight-6*3600000L,3600000))
+        assertFalse(calendarAlertDue(europe,midnight-6*3600000L-1,3600000))
+    }
 }

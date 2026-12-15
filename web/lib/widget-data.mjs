@@ -26,28 +26,4 @@ export async function walletSwaps(ctx,network,positions,rows){
    hash:t.tx_hash||'',index:t.tx_index??null,from:token(t.from_token_address,t.from_token_amount),to:token(t.to_token_address,t.to_token_amount)}))
 }
 
-let cache,pending
-export async function upcomingUnlocks(ctx){
- const key=process.env.TOKENOMIST_API_KEY
- if(!key)return {enabled:false,events:[]}
- if(cache?.until>Date.now())return cache.data
- if(pending)return pending
- pending=(async()=>{
-   const res=await fetch('https://api.tokenomist.ai/v5/unlock/events/upcoming',{
-     headers:{'x-api-key':key},redirect:'error',signal:AbortSignal.timeout(9000)})
-   if(!res.ok)ctx.fail(503,'Unlock schedule unavailable')
-   const raw=await res.json()
-   if(!Array.isArray(raw.data)||!raw.status)ctx.fail(503,'Unlock schedule unavailable')
-   const data={enabled:true,events:unlockRows(raw.data,Date.now())}
-   cache={data,until:Date.now()+3600000}
-   return data
- })().finally(()=>{pending=null})
- return pending
-}
-export function unlockRows(rows,now){
- return rows.flatMap(r=>{
-  const at=Date.parse(r.upcomingEvent?.unlockDate)
-  const amount=value(r.upcomingEvent?.cliffUnlocks?.totalCliffAmount)
-  return at>now&&r.tokenSymbol&&amount>0?[{at,symbol:r.tokenSymbol,amount}]:[]
- }).sort((a,b)=>a.at-b.at)
-}
+export {upcomingUnlocks,unlockRows} from './unlocks.mjs'

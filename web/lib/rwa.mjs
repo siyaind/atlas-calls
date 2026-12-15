@@ -1,11 +1,12 @@
 import {handle as everyday} from './everyday.mjs'
 import {checked} from './data.mjs'
+import {earningsCalendar} from './earnings.mjs'
+export {nextEarnings} from './earnings.mjs'
 import {insights, nominalGap, setRule, currentRules, check} from './rwa-insights.mjs'
 export {init} from './rwa-insights.mjs'
 export const checkPremiums=ctx=>check(ctx,compare)
 
 const prices = new Map()
-const date = ms => new Date(ms).toISOString().slice(0,10)
 const number = n => typeof n === 'number' && Number.isFinite(n) ? n : null
 const optional = promise => promise.catch(() => null)
 const asset = x => ({
@@ -61,22 +62,6 @@ async function reference(r) {
   if (!/^[A-Z]{1,6}(-[AB])?$/.test(symbol)) return null
   const chart=await read('https://query1.finance.yahoo.com/v8/finance/chart/'+symbol+'?interval=1d&range=1d')
   return exchangeQuote(r,chart?.chart?.result?.[0]?.meta)
-}
-
-export function nextEarnings(rows,symbol,today,until) {
-  return rows.filter(r=>r.symbol===symbol && /^\d{4}-\d\d-\d\d$/.test(r.date) && r.date>=today && r.date<=until)
-    .sort((a,b)=>a.date.localeCompare(b.date))
-    .map(r=>({date:r.date,period:({bmo:'Before open',amc:'After close',dmh:'During trading'})[r.hour]||'',epsEstimate:number(r.epsEstimate)}))[0] || null
-}
-
-async function earnings(symbol){
-  const from=date(Date.now()),to=date(Date.now()+86400000*90)
-  const key=process.env.FINNHUB_API_KEY
-  if (!key) return null
-  const url='https://finnhub.io/api/v1/calendar/earnings?'+new URLSearchParams({symbol,from,to})
-  const data=await read(url,{'X-Finnhub-Token':key},3600)
-  if (!Array.isArray(data.earningsCalendar)) return null
-  return {event:nextEarnings(data.earningsCalendar,symbol,from,to)}
 }
 
 // Never identify a holding from ticker alone. An SPL mint takes precedence over
@@ -141,7 +126,7 @@ async function compare(ctx){
     optional((ctx.referenceProvider||reference)(r)),
     tokens.length?optional(ctx.cg('/coins/markets',{vs_currency:'usd',ids:tokens.map(t=>t.id).join(','),per_page:250},60)):[]
   ])
-  const calendar=r.asset_type==='stock'&&ref&&!ctx.background?await optional(earnings(ref.symbol)):null
+  const calendar=r.asset_type==='stock'&&!ctx.background?await optional(earningsCalendar(r,ref,read,ctx.now?.())):null
   return {asset:asset(r),kind:r.asset_type,priceUsd:number(r.tokenized_market_data?.current_price),
     updated:r.tokenized_market_data?.last_updated,ref,calendar,gap:nominalGap(r.tokenized_market_data?.current_price,ref),
     rules:ctx.db&&!ctx.background?currentRules(ctx,id):[],

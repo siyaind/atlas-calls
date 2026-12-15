@@ -27,9 +27,13 @@ internal fun refreshInbox(c:Context,wake:Boolean=false){
 }
 class AtlasMessaging:FirebaseMessagingService(){
     override fun onMessageReceived(message:RemoteMessage){
-        if(message.data["type"]=="atlas.sync"&&preferences(this).pushOn())refreshInbox(this,true)
+        if(message.data["type"]=="atlas.sync"&&preferences(this).pushOn()){
+            preferences(this).edit().putLong("lastPush",System.currentTimeMillis()).apply()
+            refreshInbox(this,true)
+        }
     }
     override fun onNewToken(token:String){if(preferences(this).pushOn())refreshInbox(this)}
+    override fun onDeletedMessages(){if(preferences(this).pushOn())refreshInbox(this,true)}
 }
 internal object NoticeSync{
     private val mutex=Mutex()
@@ -127,8 +131,13 @@ internal object NoticeSync{
         var complete=true
         val items=ids.flatMap{
             val d=Widgets.data(c,it)
-            if(d==null||Widgets.failed(c,it)||d.text("note").contains("unavailable",true))complete=false
-            d?.list("items").orEmpty()
+            if(d==null||Widgets.failed(c,it)||now-d.optLong("at") !in 0L..86400000L){
+                complete=false
+                emptyList()
+            }else{
+                if(d.text("note").contains("unavailable",true)||d.text("note").contains("Stale",true))complete=false
+                d.list("items")
+            }
         }
         val data=if(ids.isEmpty()){
             var saved=JSONObject(p.getString("calendarData","{}")!!)
@@ -139,11 +148,11 @@ internal object NoticeSync{
             if(saved.text("note").contains("unavailable",true))complete=false
             saved.list("items")
         }else items
-        val date=LocalDate.now(ZoneId.of("America/New_York")).toString()
+
         val lead=p.getInt("lead",60)*60000L
         Inbox.accept(c,data.mapNotNull{r->
             val at=r.optLong("event")
-            if(if(at>0)at-now !in 1L..lead else r.text("dateOnly")!=date)return@mapNotNull null
+            if(!calendarAlertDue(r,now,lead))return@mapNotNull null
             notice("event:$at"+r.text("dateOnly")+r.text("title"),"calendar",r.text("title"),absoluteEventHint(r))
                 .put("url",r.text("link")).put("asset",r.optJSONObject("asset"))
         })

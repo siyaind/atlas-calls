@@ -4,7 +4,9 @@
 
 [**Download the Android APK**](https://atlascalls.xyz/Atlas-Calls.apk) · [Website](https://atlascalls.xyz/) · [APK checksum](https://atlascalls.xyz/apk.sha256) · [Judge walkthrough](docs/submission.md)
 
-**Android 1.7.1 · Build 13 · Kotlin and Jetpack Compose · Android 8+**
+**Android 1.8.0 · Build 14 · Kotlin and Jetpack Compose · Android 8+**
+
+Version 1.8 adds opt-in Firebase delivery, [token unlock schedules](docs/unlocks.md) and [issuer earnings dates](docs/earnings.md). The calendars cover selected assets. Estimated dates, monthly windows and maximum amounts are labeled separately. Production continues to use private Vercel Blob storage with batched writes for eligible requests.
 
 This is the source version. The APK and checksum links point to the latest published build. Check **Settings** for the installed version.
 
@@ -92,6 +94,6 @@ Use `gradlew.bat` on Windows. Run `node backend/install-model.mjs` from the repo
 ## Data, limits and further reading
 
 - The debug backend binds to loopback. Protect `backend/local/` because its SQLite database holds personal records. See [installation data and erasure](docs/installation.md) and [production packaging](docs/vercel-release.md).
-- Scheduled checks depend on network access and Android power settings. Remote push requires separate Firebase configuration. [Notification delivery](docs/notifications.md) explains the differences.
+- On Google Play services devices, enable **Phone notifications** and **Server push** in Alerts settings. The server requests a check every five minutes for up to five due installations per run. Scheduling, network access and Android power settings can delay delivery. See [notification delivery](docs/notifications.md) for coverage and local setup.
 - [Ask Atlas](docs/ask-atlas.md) covers deterministic market queries. [Market intelligence](docs/intelligence.md), [tokenized assets](docs/rwa.md), [portfolio](docs/portfolio.md), [risk and yield](docs/finance.md) and [circles](docs/community.md) describe optional features and their data sources.
 - [Earlier verification notes](docs/verification.md) document the tested build and limitations. The [release checklist](docs/submission.md#release-and-submission-checks) tracks remaining evidence, including the public demo and clean wallet retest.

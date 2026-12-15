@@ -67,6 +67,70 @@ private suspend fun calendarText(source:String)=withContext(Dispatchers.IO){
         }
     }finally{http.disconnect()}
 }
+private fun earningsZone(asset:Asset)=if(asset.id=="asml-holding-nv")ZoneId.of("Europe/Amsterdam") else eastern
+internal fun earningsDateLabel(asset:Asset,event:JSONObject):String{
+    val market=if(earningsZone(asset)==eastern)"ET" else "Amsterdam"
+    return listOf(event.text("date"),event.text("period"),market).filter{it.isNotBlank()}.joinToString(" · ")
+}
+internal fun earningsRow(a:Asset,calendar:JSONObject):JSONObject?{
+    val event=calendar.optJSONObject("event")?:return null
+    val date=runCatching{LocalDate.parse(event.text("date"))}.getOrNull()?:return null
+    val estimate=event.optBoolean("estimated",true)||calendar.text("status")!="scheduled"
+    val title=a.symbol+" earnings"+if(estimate)" · Estimate" else ""
+    val hint=earningsDateLabel(a,event)+" · "+calendar.text("source").ifBlank{"Unverified source"}
+    return feedRow(title,hint,a,calendar.text("url")).put("dateOnly",date.toString())
+        .put("zone",earningsZone(a).id).put("estimated",estimate).put("notify",!estimate)
+        .put("detail",calendar.text("coverage"))
+}
+internal fun unlockRow(r:JSONObject):JSONObject?{
+    val at=r.optLong("at")
+    val amount=r.num("amount")?:return null
+    val symbol=r.text("symbol")
+    val precision=r.text("precision")
+    val maximum=r.text("amountType")=="maximum"
+    if(at<=0||amount<=0||symbol.isBlank()||r.text("source").isBlank()||
+        r.text("amountType") !in setOf("maximum","scheduled"))return null
+    val stale=r.optBoolean("stale")
+    val date=Instant.ofEpochMilli(at).atZone(ZoneOffset.UTC).toLocalDate()
+    val label=if(r.text("type")=="cliff")"cliff unlock" else "unlock"
+    val title="$symbol $label · "+(if(maximum)"up to " else "")+decimalLabel(amount,true)
+    val whenText=when(precision){
+        "day"->"$date UTC · "
+        "month"->YearMonth.from(date).format(DateTimeFormatter.ofPattern("MMM uuuu",Locale.US))+" · "
+        "time"->""
+        else->return null
+    }
+    val hint=whenText+(if(stale)"Stale · " else "")+r.text("source")
+    val row=feedRow(title,hint,null,r.text("url")).put("detail",r.text("detail"))
+        .put("zone","UTC").put("maximum",maximum).put("stale",stale)
+        .put("notify",precision=="time"&&!maximum&&!stale&&!r.optBoolean("estimated"))
+    return when(precision){
+        "time"->row.put("event",at)
+        "day"->row.put("dateOnly",date.toString())
+        else->row.put("monthOnly",YearMonth.from(date).toString())
+    }
+}
+private fun JSONObject.calendarZone()=if(text("zone").isBlank())eastern else ZoneId.of(text("zone"))
+internal fun calendarVisible(row:JSONObject,now:Long):Boolean=runCatching{
+    when{
+        row.has("event")->row.optLong("event")>now
+        row.has("monthOnly")->YearMonth.parse(row.text("monthOnly"))>=YearMonth.from(Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC))
+        row.has("dateOnly")->LocalDate.parse(row.text("dateOnly"))>=Instant.ofEpochMilli(now).atZone(row.calendarZone()).toLocalDate()
+        else->true
+    }
+}.getOrDefault(false)
+private fun calendarSort(row:JSONObject):Long{
+    if(row.has("event"))return row.getLong("event")
+    val date=if(row.has("monthOnly"))YearMonth.parse(row.text("monthOnly")).atDay(1) else LocalDate.parse(row.text("dateOnly"))
+    return date.atStartOfDay(row.calendarZone()).toInstant().toEpochMilli()
+}
+internal fun calendarAlertDue(r:JSONObject,now:Long,lead:Long):Boolean{
+    if(!r.optBoolean("notify")||r.has("monthOnly")||r.optBoolean("estimated")||r.optBoolean("maximum")||r.optBoolean("stale"))return false
+    if(r.has("event"))return r.optLong("event")-now in 1L..lead
+    // A verified earnings date has no precise release time. A day reminder is
+    // independent of the lead-time setting and uses the issuer's calendar day.
+    return runCatching{r.text("dateOnly")==Instant.ofEpochMilli(now).atZone(r.calendarZone()).toLocalDate().toString()}.getOrDefault(false)
+}
 internal suspend fun calendarFeed(c:JSONObject):JSONObject{
     val events=mutableListOf<Release>()
     val unavailable=mutableListOf<String>()
@@ -77,31 +141,37 @@ internal suspend fun calendarFeed(c:JSONObject):JSONObject{
     }
     if(c.optBoolean("bls",true))include("BLS"){blsSchedule(calendarText(bls)).also{check(it.isNotEmpty())}}
     if(c.optBoolean("fed",true))include("Fed"){fedSchedule(calendarText(fed)).also{check(it.isNotEmpty())}}
-    if(c.optBoolean("unlocks"))include("Unlocks"){
-        val data=request("/intelligence/unlocks")
-        check(data.optBoolean("enabled"))
-        data.list("events").map{
-            Release(it.text("symbol")+" unlock · "+decimalLabel(it.optDouble("amount"),true),it.getLong("at"),"Tokenomist","https://tokenomist.ai/")
+    val notes=mutableListOf<String>()
+    val rows=events.distinctBy{it.name to it.at}.map{
+        feedRow(it.name,it.source,null,it.url).put("event",it.at).put("notify",true)
+    }.toMutableList()
+    if(c.optBoolean("unlocks")){
+        val data=attempt{request("/intelligence/unlocks")}
+        if(data==null||!data.optBoolean("enabled"))unavailable+="Unlocks"
+        else{
+            loaded++
+            rows+=data.list("events").mapNotNull(::unlockRow)
+            if(data.optBoolean("stale"))notes+="Stale unlock schedule"
+            if(data.optBoolean("partial"))notes+="Partial unlock coverage"
+            if(data.text("note").isNotBlank())notes+=data.text("note")
         }
     }
-    val now=System.currentTimeMillis()
-    val rows=events.filter{it.at>now}.distinctBy{it.name to it.at}.sortedBy{it.at}.take(40).map{
-        feedRow(it.name,it.source,null,it.url).put("event",it.at)
-    }.toMutableList()
     if(c.optBoolean("earnings")){
         val a=c.asset()
         val result=if(a?.type=="rwa")attempt{request("/rwa/compare?id="+enc(a.id)).getJSONObject("calendar")} else null
-        if(result==null)unavailable+="Earnings" else{
+        if(result==null||a==null)unavailable+="Earnings" else{
             loaded++
-            result.optJSONObject("event")?.let{event->
-                rows+=feedRow(a!!.symbol+" earnings",event.text("date")+" · "+event.text("period")+" US",a)
-                    .put("dateOnly",event.text("date"))
-            }
+            val row=earningsRow(a,result)
+            if(row!=null)rows+=row
+            else notes+=result.text("coverage").ifBlank{"Earnings unavailable"}
         }
     }
     if(loaded==0)error("No calendar coverage")
-    rows.sortBy{it.optLong("event",Long.MAX_VALUE).takeIf{it!=Long.MAX_VALUE}?:LocalDate.parse(it.text("dateOnly")).atStartOfDay(eastern).toInstant().toEpochMilli()}
-    return snapshot(rows,if(unavailable.isEmpty())"Scheduled" else unavailable.joinToString()+" unavailable")
+    val now=System.currentTimeMillis()
+    if(unavailable.isNotEmpty())notes+=unavailable.joinToString()+" unavailable"
+    return snapshot(rows.filter{calendarVisible(it,now)}.sortedBy(::calendarSort).take(80),
+        notes.distinct().joinToString(" · ").ifBlank{"Scheduled"})
+
 }
 internal fun absoluteEventHint(row:JSONObject):String{
     val at=row.optLong("event")

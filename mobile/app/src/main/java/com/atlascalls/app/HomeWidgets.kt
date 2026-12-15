@@ -134,7 +134,7 @@ internal object Widgets{
     }
     fun failed(ctx:Context,id:Int)=prefs(ctx).getBoolean("failed$id",false)
     internal fun visible(d:JSONObject?,now:Long)=d?.list("items").orEmpty().filter{
-        !it.has("event")||it.optLong("event")>now
+        calendarVisible(it,now)
     }
     fun draw(ctx:Context,id:Int,loading:Boolean=false){
         val kind=kind(ctx,id)?:return

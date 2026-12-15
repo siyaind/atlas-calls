@@ -1,6 +1,7 @@
 import {BlobPreconditionFailedError,get,put} from '@vercel/blob'
-import {SnapshotConflict,withFreshSnapshot} from '../lib/storage.mjs'
+import {SnapshotConflict,withFreshSnapshot,sharedRead,invalidateRead,batchable,shortWrite,applyBatch} from '../lib/storage.mjs'
 import * as installation from '../lib/installation.mjs'
+import {authorizeScheduler} from '../lib/scheduler.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync,writeFileSync,unlinkSync} from 'node:fs'
 import {randomUUID,randomBytes,createHash} from 'node:crypto'
@@ -30,6 +31,14 @@ stateless.add('/swap/reconcile')
 stateless.add('/notifications/config')
 stateless.add('/intelligence/unlocks')
 const counts=new Map()
+async function download(store){
+ const prior=await get(store,{access:'private',useCache:false})
+ if(!prior)return
+ if(prior.statusCode!==200||!prior.blob?.etag)fail(503,'Storage unavailable')
+ const bytes=Buffer.from(await new Response(prior.stream).arrayBuffer())
+ if(!bytes.length)fail(503,'Storage unavailable')
+ return {etag:prior.blob.etag.replace(/^W[/]/,''),bytes}
+}
 function checkRate(req){
  const ip=req.headers['x-real-ip']||req.headers['x-forwarded-for']?.split(',')[0]||'anonymous'
  const slot=Math.floor(Date.now()/60000)
@@ -49,7 +58,7 @@ export default async function handler(req,res){
   delete q.atlasroute
   const method=req.method
   if(!['GET','POST'].includes(method)||req.headers.origin&&!['https://atlascalls.xyz','https://atlas-calls-two.vercel.app'].includes(req.headers.origin))fail(403,'Unsupported request')
-  if(path==='/health')return res.json({ok:true,build:2,release:'1.7.1',androidBuild:13,modules:modules.length,market:!!process.env.COINGECKO_API_KEY,storage:!!process.env.BLOB_READ_WRITE_TOKEN})
+  if(path==='/health')return res.json({ok:true,build:2,release:'1.8.0',androidBuild:14,modules:modules.length,market:!!process.env.COINGECKO_API_KEY,storage:!!process.env.BLOB_READ_WRITE_TOKEN})
   if(path==='/icon'){
    const icon=await thumbnail(q.url).catch(()=>null)
    if(!icon)fail(404,'Image unavailable')
@@ -59,7 +68,7 @@ export default async function handler(req,res){
   checkRate(req)
   const delivering=path==='/notifications/dispatch'
   const scheduled=path==='/settle'||delivering
-  if(scheduled&&(method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET))fail(401,'Unauthorized')
+  if(scheduled&&!await authorizeScheduler(method,path,req.headers.authorization,process.env.CRON_SECRET))fail(401,'Unauthorized')
   const device=scheduled?'scheduled-settlement':req.headers['x-atlas-device']
   if(!/^[a-zA-Z0-9_-]{20,128}$/.test(device||''))fail(401,'Unknown device')
   const body=req.body||{}
@@ -70,20 +79,21 @@ export default async function handler(req,res){
   const personalAsk=path==='/discover'&&body.mode==='ask'&&discovery.personalQuery(body.query)
   const publicWidget=body.widget===true&&['/intelligence/pulse','/intelligence/perps'].includes(path)
   const persist=personalAsk||(!stateless.has(path)&&!preview&&!publicWidget&&!(path==='/swap/readiness'&&!token))
-  const readOnly=['/installation/export','/notifications/coverage','/notifications/inbox','/swap/readiness'].includes(path)
+  const readOnly=['/installation/export','/notifications/coverage','/notifications/inbox','/swap/readiness',
+    '/intelligence/wallets','/intelligence/wallet','/rwa/compare'].includes(path)||(method==='GET'&&path==='/watchlist')
   if(personalAsk)res.setHeader('Cache-Control','private, no-store')
-  const response=await withFreshSnapshot(method,path,async()=>{
+  const quick=batchable(method,path,body,token)
+  const replay=quick||(!token&&method==='GET'&&['/portfolio','/alerts'].includes(path))
+  const perform=batch=>withFreshSnapshot(method,path,async()=>{
   // Each replay starts from fresh bytes and revalidates the original session.
   if(db){db.close();db=undefined;unlinkSync(temp)}
   let wallet='',etag,initial
   if(persist){
-   const prior=await get(store,{access:'private',useCache:false})
+   const prior=await (readOnly?sharedRead(store,()=>download(store)):download(store))
    if(prior){
-    if(prior.statusCode!==200||!prior.blob.etag)fail(503,'Storage unavailable')
-    etag=prior.blob.etag.replace(/^W[/]/,"")
-    const bytes=Buffer.from(await new Response(prior.stream).arrayBuffer())
-    initial=hash(bytes)
-    writeFileSync(temp,bytes)
+    etag=prior.etag
+    if(!readOnly)initial=hash(prior.bytes)
+    writeFileSync(temp,prior.bytes)
    }
   }
   db=new DatabaseSync(persist?temp:':memory:')
@@ -103,8 +113,14 @@ export default async function handler(req,res){
      if(e instanceof BlobPreconditionFailedError)throw new SnapshotConflict()
      console.error('storage write',e.name)
      fail(503,'Storage unavailable')
-   })
-   etag=saved.etag;initial=digest
+   }).finally(()=>invalidateRead(store))
+   if(!saved?.etag)fail(503,'Storage acknowledgement unavailable')
+   etag=saved.etag.replace(/^W[/]/,'');initial=digest
+  }
+  if(batch){
+    const results=await applyBatch(db,batch)
+    if(results.some(r=>!r.error))await save()
+    return results
   }
   const createSession=address=>{
    const id=randomBytes(32).toString('hex')
@@ -128,7 +144,11 @@ export default async function handler(req,res){
   if(result===undefined)fail(404,'Unavailable')
   await save()
   return result
-  })
+  },{replay})
+  const response=quick?await shortWrite(db=>{
+    const own={db,path,method,device,body,fail}
+    return path==='/watchlist'?everyday.handle(own):inbox.notifications(own,modules)
+  },perform):await perform()
   if(method==='GET'&&['/today','/research','/markets','/rwa'].includes(path))res.setHeader('Cache-Control','public,s-maxage=45,stale-while-revalidate=30')
   return res.json(response)
  }catch(e){

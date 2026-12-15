@@ -88,7 +88,11 @@ private fun openItem(app:Atlas,kind:WidgetKind,item:JSONObject){
             items(rows){row->
                 AtlasCard(onClick={openItem(app,kind,row)}){
                     Text(row.text("title"),fontWeight=FontWeight.SemiBold)
-                    Caption(absoluteEventHint(row))
+                      Caption(absoluteEventHint(row))
+                      if(kind==WidgetKind.Events){
+                          row.text("detail").takeIf{it.isNotBlank()}?.let{Caption(it)}
+                          if(row.text("link").startsWith("https://"))Caption("View source ↗")
+                      }
                     if(kind==WidgetKind.News)row.asset()?.let{a->
                         TextButton({app.go("asset",a)}){Text(a.symbol+" analysis")}
                     }

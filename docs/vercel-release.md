@@ -2,6 +2,12 @@
 
 The Android release uses https://atlascalls.xyz/api. Debug builds use the local API. A clean repository checkout contains source and public verification metadata. Release signing material, APKs, private environment values and model weights are separate.
 
+## Version 1.8.0
+
+Build 14 adds [issuer earnings dates](earnings.md), [unlock calendars](unlocks.md), and [opt-in push delivery](notifications.md). Deploy the updated API before enabling the alert scheduler. Confirm the Android configuration matches the intended project without logging the response. Check an anonymous dispatch request returns HTTP 401 and confirm the authenticated workflow reports aggregate counts. Verify delivery and opt-out on a Google Play services installation.
+
+The same private storage path remains in use. Check write conflicts, queue limits and delivery latency after rollout. No database migration is required.
+
 ## Version 1.7.1
 
 Build 13 adds Android wallet delivery for standard swaps, specific adapter errors and read-only receipt recovery at `POST /swap/reconcile`. Keep this endpoint available for pending receipts. Jito, scheduled orders and Seeker retain the previous submission path. Regression checks cover message and payer matching, missing responses, failed transactions and invalid IDs. The downloaded package should match SHA-256 `74F891F4C4807639BD58DCF0318B77503BC5EFFF5EAB89D7E7F83F4F392E83EA`. A funded Solflare approval and settlement remain unverified.
@@ -20,7 +26,7 @@ Android version code 12 adds scheduled outcome reviews, private source statistic
 
 Run `web/sync.ps1` after backend changes. It copies server modules and applies the persistent swap review adapter. Run `npm ci` in `web` and check the handler with `node --no-experimental-require-module -e "import('./api/index.mjs')"`. Deploy from `web` only.
 
-Keep CoinGecko, Jupiter, RPC and fee settings in Vercel production environment variables. The linked private Blob store holds a SQLite snapshot. Each stateful request reads the snapshot and conditionally writes a new version. Concurrent updates can return HTTP 409. Refresh stale data before retrying. Never automatically repeat a trade submission. Use a transactional database before scaling concurrent writes.
+Keep CoinGecko, Jupiter, RPC and fee settings in Vercel production environment variables. The linked private Blob store holds a SQLite snapshot. Writes use the previously read ETag and skip uploads when the SQLite bytes are unchanged. Concurrent updates can return HTTP 409. Refresh stale data before retrying. Never automatically repeat a trade submission. Monitor snapshot size, Blob transfer, API latency and HTTP 409 and 503 rates as traffic grows.
 
 ### Offline concurrency regression
 
@@ -32,18 +38,23 @@ node --test backend/storage-load.test.mjs
 
 On 15 December 2026 the [synthetic test](../backend/storage-load.test.mjs) exercised the [Vercel handler](../web/api/index.mjs), [retry policy](../backend/storage.mjs), SQLite files, watchlist writes and installation exports. The test replaces the Blob client with an in-memory versioned object, uses the backend source modules in place of generated copies and directs temporary files to a fresh sandbox. It disables network fetches and uses no production or staging credentials, records or storage.
 
-Initial requests run concurrently. After a rejected conditional write, watchlist and notification-priority updates queue their retries within the current server instance. The queue covers the fresh read, database change and conditional write. Each retry still requires a matching ETag. The queue accepts up to 32 active or waiting retries. A retry waiting over eight seconds is rejected when its turn arrives. At most three attempts are permitted per request. Submission, erasure, manual portfolio changes, wallet changes and alert mutations receive no automatic retry.
+On each server instance, watchlist additions and monitoring priority updates made with an installation ID alone share a short queue. After a 3 ms collection window each batch of up to 16 requests uses a single fresh read and conditional write. A SQLite savepoint isolates each installation's validation errors. A failed database operation rolls back the batch. Successful responses wait for storage acknowledgement. Up to 128 requests can wait, and a request waiting over four seconds is rejected with HTTP 503 when its turn arrives.
+
+Only these batches and unsigned portfolio and price rule reads can replay after a confirmed conditional write rejection. Each attempt reads fresh bytes. There are at most three attempts. The handler never retries a wallet session, authentication, removal, erasure, push check, submission, checkpoint, timeout or uncertain storage failure. Concurrent read-only operations can reuse a single pending download. Each request opens its own database and checks its own credentials. No responses are shared. Completion of a write detaches any previous download.
 
 | Scenario | Observed result |
 | --- | --- |
-| Two writers read one snapshot | Both saved. One needed a fresh read and a second write attempt. |
-| Twelve simultaneous first reads on one instance | All 12 saved. One succeeded immediately and 11 succeeded on their first retry. Only one retry was in flight at a time. |
-| Version comparison forcibly rejected on every write for a sixteenth user | The handler returned HTTP 409 after three attempts. All 15 previously accepted installations exported only their own expected asset and the rejected installation remained empty. |
-| Two independent retry queues facing repeated conflicts | Both stopped after three attempts with HTTP 409. A subsequent notification-priority retry succeeded. |
-| Repeated unchanged watchlist entry and read-only exports | No additional Blob writes. |
-| A forced version conflict during synthetic installation erasure | One attempt returned HTTP 409 and the original record remained intact. |
+| 100 simultaneous watchlist additions on one instance | All 100 saved in seven downloads and seven conditional writes with no conflicts. |
+| Two independent instances each adding 16 more installations | Both initial reads saw one version. One batch retried after the ETag mismatch and all 32 additions were saved. |
+| Mixed additions and priority updates with one invalid asset | Valid entries saved together. The invalid entry returned HTTP 400 and created no record. |
+| Repeated unchanged watchlist entry | No additional Blob write. |
+| 137 concurrent installation exports | One in-flight download, zero writes and each response contained only its own expected assets. |
+| Permanently stale write | HTTP 409 after three attempts. The rejected record remained absent. |
+| Rejected erasure and watchlist removal | Both returned HTTP 409 after one attempt each. Original data remained intact. |
+| Lost acknowledgement after saving | HTTP 503 without replay. A separate export verified that the update had persisted. |
+| 129 simultaneous queue entries | The 129th received HTTP 503. A new update succeeded after the queue drained. |
 
-The load case synchronizes the first reads only and adds 15 ms to each retry read. A comparison run with the queue bypassed saved six of 12 updates and returned six conflicts, with seven concurrent retries at peak. Random backoff and machine timing affect those baseline counts. The regression test requires all 12 saves with the queue active.
+The cross-instance case synchronizes the first reads only and adds 15 ms to each retry read. The simulated lost acknowledgement produces one expected storage error log.
 
 These measurements do not predict production throughput or the proportion of users who will see conflicts. Independent instances still contend on the same object. The test starts with a seeded object and excludes simultaneous first creation, actual provider latency, SDK error translation, throttling, multi-region behavior, push delivery and transaction submission.
 
