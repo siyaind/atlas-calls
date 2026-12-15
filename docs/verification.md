@@ -1,5 +1,7 @@
 # Atlas Calls local verification
 
+This is a historical debug report. See [release verification](submission.md#release-and-submission-checks) for Android 1.8.0 and [Smart Swap](swap.md) for the subsequent fee test.
+
 14 December 2026 • Android API 35 emulator • debug package com.atlascalls.app
 
 | Today | Scan to Know |

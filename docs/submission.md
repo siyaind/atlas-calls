@@ -4,13 +4,13 @@
 
 [Project](https://atlascalls.xyz) · [Public APK](https://atlascalls.xyz/Atlas-Calls.apk) · [Source](https://github.com/siyaind/atlas-calls) · [Setup](../README.md) · [Track requirements](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data)
 
-This guide describes the signed Android 1.7.0 release. The download address serves the currently published build. Check the installed version before comparing it with this source. No public demo video or submission confirmation is attached here.
+The walkthrough uses **Android 1.8.0, build 14** and the production API. It was recorded on an Android emulator with Solana Mobile Fake Wallet. A physical Seeker is optional under the [track rules](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data/).
 
 ## Try it with an empty wallet
 
 1. Install on Android 8 or later. For the signing steps, use a compatible Solana wallet on the same phone or the [Solana Mobile test wallet](https://github.com/solana-mobile/mobile-wallet-adapter/releases) on an isolated emulator. Keep the test wallet empty. See the [wallet test procedure](android-wallet-test.md).
-2. Share a screenshot containing **Bitcoin $BTC** from Android Photos into Atlas. Review the extracted text, remove unrelated details and choose **Send to Atlas**. Select the Bitcoin listing. A ticker can refer to multiple assets.
-3. Open **Calls → New call** and select Bitcoin. Choose **1h**, **SOL** and **Trail SOL**. Enter a memorable private source. The question is whether BTC's percentage return will be lower than SOL's over that hour.
+2. Open **Today → Scan → Files** and select a screenshot containing **Bitcoin $BTC**. You can also share it directly from Photos. Review the extracted text, remove unrelated details and choose **Send to Atlas**. Select the Bitcoin listing. A ticker can refer to multiple assets.
+3. Open **Calls → New call** and select Bitcoin. Choose **1h**, **SOL** and **Beat SOL**. Enter a memorable private source. The question is whether BTC's percentage return will be higher than SOL's over that hour.
 4. Connect through **Android wallet** or **Seeker wallet**. Check the app identity and the account. The first message authenticates the wallet. Review the paper decision and approve the separate forecast message only if its asset, direction, duration and benchmark match. Stop on any verification warning, unexpected transaction or request to transfer funds.
 5. The signed call is active until its review time. For an immediate example, use **Historical replay** on the form. Replays use a completed historical interval, require no signature and never count toward accuracy. With no signed history, the Calls screen also offers a one-hour SOL replay.
 6. Return to **Calls** after the deadline or open the review notification if enabled. Look for the asset return, benchmark return, difference and price observation times. A closing price can be delayed or unavailable. Reconnect the signing wallet to view its private history after a cold start.
@@ -37,24 +37,25 @@ The native Kotlin and Jetpack Compose app is based on the **Kotlin Compose Minim
 - [Wallet routing](../mobile/app/src/main/java/com/atlascalls/app/Wallet.kt) supports Seeker Connect and [Android Mobile Wallet Adapter](../mobile/app/src/main/java/com/atlascalls/app/AndroidWallet.kt). The app requests a signed sign-in challenge and a separate signed paper decision.
 - [Server verification](../backend/calls.mjs) checks the Ed25519 signature, challenge expiry, device and wallet. The wallet signs the forecast and reference terms. The server records the acceptance time and calculates the eventual outcome. Paper decisions are stored off-chain and require no transaction fee.
 - Android sharing, the camera, home-screen widgets and scheduled review notifications connect a chat tip with its later result. Delivery depends on device settings, network access and background scheduling.
-- [Swap comparison](swap.md) is optional. Some routes are preview-only. The release review found unavailable fee accounts. No funded mainnet execution, fee settlement or physical Seeker test is claimed.
+- [Swap comparison](swap.md) is optional. The empty test wallet received three indicative quotes. It had no spendable balance and the recording contains no trade.
 
-## Three-minute recording plan
+## Demo walkthrough
 
-| Time | Show on screen |
+| Video time | What to look for |
 | --- | --- |
-| 0:00–0:25 | A single tip in Android Photos, the share action and the reviewed text. |
-| 0:25–0:55 | Confirm the asset, show its chart and name CoinGecko as the price source. |
-| 0:55–1:45 | Set the forecast, horizon and source. Capture the genuine wallet connection, authentication request and separate forecast signature. Show the active record. |
-| 1:45–2:30 | Open a previously settled call and explain the direction, benchmark and timestamps. If no settled call is available, explicitly identify the example as a historical replay. |
-| 2:30–2:55 | Show the signed record or source breakdown and one Android widget. Close with the next question the trader can answer about a tip. |
+| 0:00–0:24 | An example forecast arrives as a screenshot. On-device text recognition lets the trader review the text before sending it. |
+| 0:24–0:46 | Multiple listings share the BTC ticker. Choose Bitcoin, inspect the seven-day range, add it to the watchlist and save a price alert. |
+| 0:46–0:59 | Ask Atlas shows tested resistance, funding rates and open interest. |
+| 0:59–1:12 | Set a one-hour BTC versus SOL forecast and label the source privately. |
+| 1:12–1:39 | Fake Wallet verifies Atlas, signs the login and then signs the separate paper decision. The active record shows the entry and review time. |
+| 1:39–1:55 | A separate historical replay compares an earlier hour. BTC fell 0.45% and SOL fell 0.28%. BTC trailed by 0.17 percentage points. This replay is excluded from accuracy. |
+| 1:55–2:08 | Smart Swap compares three quotes for 10 USDC to SOL. No transaction is signed. |
+| 2:08–2:30 | Pin news and price levels to the Android home screen. Tap the Bitcoin level to reopen the market view. |
 
 ## Release and submission checks
 
-- [x] Download and install the production APK on a clean emulator. Version 1.7.0, build 12, package, certificate, published SHA-256 and backend version matched on 15 December 2026.
-- [x] Verify the wallet association, sign-in and cancellation. Solana Mobile Fake Wallet showed successful verification on the installed public APK. Both authorization checks succeeded. Declining a fresh connection returned to the same token with the wallet disconnected.
-- [ ] Repeat on physical hardware with a supported wallet, sign a paper decision, and reopen the scored result after its deadline. The [historical replay](screens/replay-1.7.png) is a separate demonstration.
-- [ ] Verify CoinGecko attribution on data screens, sheets and widgets. Inspect the release archive and repository for secrets.
-- [ ] Confirm the public README includes setup, sample environment, integration sections, APK link and two to four current screenshots. For an existing project, separately identify work built since 1 December.
-- [ ] Record the installed app, keep the video under three minutes and verify public link access when signed out. Add the recording link to the entry.
-- [ ] Confirm eligibility and the single-track selection with the entrant. Submit through the official listing and retain the confirmation.
+- The production API, public APK, checksum and signing certificate matched 1.8.0 on 15 December 2026. Both clean installation and the update from 1.7.1 were exercised.
+- The signed release connected through Mobile Wallet Adapter on an emulator. Fake Wallet verified the domain, signed the login and signed a separate one-hour BTC versus SOL decision. Atlas accepted it as active.
+- The recording uses an example note, a private test source label and actual screens from the installed app. Waiting time is shortened. Historical replay appears after the signing sequence for explanation.
+- 163 backend tests, 24 Android unit tests and 12 emulator tests passed. The release was checked for common credential patterns. The README includes the setup, example configuration, integrations, hackathon work and four screenshots.
+- The walkthrough demonstrates a test wallet. Physical Seeker behavior and funded execution on this particular build have not been verified.

@@ -1,6 +1,6 @@
 # Smart Swap
 
-The Solana flow supports review and wallet approval. It has passed unsigned mainnet quote checks and offline tests. Funded execution, fee settlement and relay behavior still need independent review and a funded test.
+An earlier mainnet test swapped 1 USDC to SOL and delivered 0.001 USDC to the fee recipient. This verifies fee collection for that transaction only. Version 1.8.0 was checked with quotes in both directions and a recording using an empty test wallet. No funds moved in the demo. Individual routes, relay behavior and fee-account readiness can change.
 
 ## Route comparison
 

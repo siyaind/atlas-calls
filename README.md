@@ -10,11 +10,11 @@ Version 1.8 adds opt-in Firebase delivery, [token unlock schedules](docs/unlocks
 
 This is the source version. The APK and checksum links point to the latest published build. Check **Settings** for the installed version.
 
-| Find the asset | Read the market | Record the call |
-| :---: | :---: | :---: |
-| <img src="docs/screens/today-1.7.png" width="245" alt="Today with Scan, wallet tracking and a historical replay"> | <img src="docs/screens/asset-1.7.png" width="245" alt="Solana chart with timestamped price and tested resistance"> | <img src="docs/screens/call-1.7.png" width="245" alt="Paper call editor with duration, benchmark and source"> |
+| Review the tip | Check the market | Track the call | Follow from home |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screens/scan-1.8.png" width="205" alt="Review text extracted on the phone before sending"> | <img src="docs/screens/asset-1.8.png" width="205" alt="Bitcoin market range and tested resistance"> | <img src="docs/screens/call-1.8.png" width="205" alt="One active BTC versus SOL call signed with Fake Wallet"> | <img src="docs/screens/widgets-1.8.png" width="205" alt="Android home screen with Bitcoin news and distance to resistance"> |
 
-Android 1.7.0 captures in system light and manual dark mode, with historical prices from [CoinGecko API](https://www.coingecko.com/en/api). Version 1.7 uses explicit directions such as **Beat SOL** and **Trail SOL** in the call editor.
+Captured on Android 1.8.0 with an example tip and an empty Solana Mobile test wallet. Prices and headlines are snapshots from 15 December 2026. Market data by [CoinGecko API](https://www.coingecko.com/en/api).
 
 ## Try it in three minutes
 
@@ -41,11 +41,11 @@ A token that fell 3% while SOL fell 1% trailed SOL by two percentage points. **T
 
 The project started from Solana Mobile's [Kotlin Compose Minimal template](https://templates.solanamobile.com/), identified in [the original scaffold metadata](mobile/package.json). The Android client uses [Mobile Wallet Adapter](mobile/app/src/main/java/com/atlascalls/app/AndroidWallet.kt) and [Seeker Connect](mobile/app/src/main/java/com/atlascalls/app/Wallet.kt). The wallet signs a one-time login challenge and a separate paper forecast. Atlas verifies both Ed25519 signatures, binds the challenge to the installation and wallet, and stores the decision off-chain. The server computes the outcome. The private journal notes stay outside the shared proof.
 
-**Swap execution is separate and optional.** [Smart Swap](docs/swap.md) compares the routes returned by Jupiter, Raydium and eligible Orca pools, plus an optional 50/50 split. Atlas quotes include a 0.10% fee. Execution requires a configured fee recipient, a supported pair, a passing mainnet simulation and explicit wallet approval. Preview quotes demonstrate pricing only. A funded mainnet swap and fee settlement remain unverified.
+**Swap execution is separate and optional.** [Smart Swap](docs/swap.md) compares the routes returned by Jupiter, Raydium and eligible Orca pools, plus an optional 50/50 split. Atlas quotes include a 0.10% fee. Execution requires a configured fee recipient, a supported pair, a passing mainnet simulation and explicit wallet approval. Preview quotes demonstrate pricing only. An earlier 1 USDC mainnet swap to SOL delivered a 0.001 USDC fee. The 1.8.0 demo uses an empty test wallet and stops at quote comparison.
 
 ## What was built during the hackathon
 
-The [first public source snapshot](https://github.com/siyaind/atlas-calls/commit/445d2ae39c27fbc1d7ca45a64fc267ff54024516) is dated 14 December 2026. The work for the [Long Tail Seeker track](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data) connects Android sharing and on-device OCR to CoinGecko research, wallet-signed forecasts, delayed scoring, private source records and home-screen follow-up. The 1.7 changes include a replay on the empty Calls screen, clearer signing terms, outcome reminders, wallet-scoped swap receipts on the device and appearance controls. See the [walkthrough, recording plan and open checks](docs/submission.md).
+The [first public source snapshot](https://github.com/siyaind/atlas-calls/commit/445d2ae39c27fbc1d7ca45a64fc267ff54024516) is dated 14 December 2026. The work for the [Long Tail Seeker track](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data) connects Android sharing and on-device OCR to CoinGecko research, wallet-signed forecasts, delayed scoring, private source records and home-screen follow-up. The December build includes historical replay, a separate forecast signature, source statistics, seven Android widgets, price alerts, opt-in Firebase delivery and wallet-scoped swap receipts. See the [recorded walkthrough and verification notes](docs/submission.md).
 
 ## Run from source
 
@@ -96,4 +96,4 @@ Use `gradlew.bat` on Windows. Run `node backend/install-model.mjs` from the repo
 - The debug backend binds to loopback. Protect `backend/local/` because its SQLite database holds personal records. See [installation data and erasure](docs/installation.md) and [production packaging](docs/vercel-release.md).
 - On Google Play services devices, enable **Phone notifications** and **Server push** in Alerts settings. The server requests a check every five minutes for up to five due installations per run. Scheduling, network access and Android power settings can delay delivery. See [notification delivery](docs/notifications.md) for coverage and local setup.
 - [Ask Atlas](docs/ask-atlas.md) covers deterministic market queries. [Market intelligence](docs/intelligence.md), [tokenized assets](docs/rwa.md), [portfolio](docs/portfolio.md), [risk and yield](docs/finance.md) and [circles](docs/community.md) describe optional features and their data sources.
-- [Earlier verification notes](docs/verification.md) document the tested build and limitations. The [release checklist](docs/submission.md#release-and-submission-checks) tracks remaining evidence, including the public demo and clean wallet retest.
+- [Earlier verification notes](docs/verification.md) document the tested build and limitations. The [release checks](docs/submission.md#release-and-submission-checks) cover the current signed build.
