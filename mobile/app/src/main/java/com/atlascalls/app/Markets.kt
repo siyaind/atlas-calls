@@ -1,13 +1,11 @@
 package com.atlascalls.app
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,13 +27,6 @@ internal fun JSONObject.dailyMoney(field: String): String =
 
 internal fun Asset.dailyKey() = if (type == "token") "$network:$address" else "$type:$id"
 
-@Composable
-internal fun AssetGlyph(asset: Asset) {
-    Box(Modifier.size(38.dp).background(Mint.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
-        Text(asset.symbol.take(2).uppercase(), color = Mint, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-    }
-}
-
 private suspend fun watched(app: Atlas) = app.api("/watchlist?only=assets")
     .getJSONArray("assets").objects().map { Asset.from(it).dailyKey() }.toSet()
 
@@ -46,11 +37,12 @@ private suspend fun setWatch(app: Atlas, asset: Asset, selected: Boolean) {
 @Composable
 fun WatchButton(app: Atlas, asset: Asset) {
     val scope = rememberCoroutineScope()
-    var selected by remember(asset) { mutableStateOf<Boolean?>(null) }
-    var busy by remember(asset) { mutableStateOf(false) }
-    var retry by remember(asset) { mutableIntStateOf(0) }
-    var failed by remember(asset) { mutableStateOf(false) }
-    LaunchedEffect(asset, retry) {
+    val key = asset.dailyKey()
+    var selected by remember(key) { mutableStateOf<Boolean?>(null) }
+    var busy by remember(key) { mutableStateOf(false) }
+    var retry by remember(key) { mutableIntStateOf(0) }
+    var failed by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key, retry) {
         failed = false
         try { selected = asset.dailyKey() in watched(app) }
         catch (e: CancellationException) { throw e }
@@ -74,6 +66,7 @@ fun WatchButton(app: Atlas, asset: Asset) {
 fun MarketsScreen(app: Atlas) {
     var view by rememberSaveable { mutableStateOf("top") }
     var page by rememberSaveable { mutableIntStateOf(1) }
+    LaunchedEffect(app.openWatchlist){if(app.openWatchlist){view="saved";page=1;app.openWatchlist=false}}
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var ids by remember { mutableStateOf(emptySet<String>()) }
     var busy by remember { mutableStateOf(false) }
@@ -97,7 +90,8 @@ fun MarketsScreen(app: Atlas) {
     }
     val rows = data?.optJSONArray("items")?.objects().orEmpty()
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(view, page) { state.scrollToItem(0) }
+    var anchor by rememberSaveable{mutableStateOf("")}
+    LaunchedEffect(view,page) { if(anchor!="$view-$page"){state.scrollToItem(0);anchor="$view-$page"} }
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -105,6 +99,13 @@ fun MarketsScreen(app: Atlas) {
                 OutlinedButton(onClick = { app.search() }, modifier = Modifier.weight(1f)) { Text("Search assets") }
                 OutlinedButton(onClick = { app.go("rwa") }) { Text("RWA") }
                 OutlinedButton(onClick = { app.scan() }) { Text("Scan") }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text("Megafilter",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                TextButton({app.megafilter("coins")}){Text("Coins  ›")}
+                TextButton({app.megafilter("pools")}){Text("Pools  ›")}
             }
         }
         item {
@@ -171,7 +172,8 @@ fun MarketsScreen(app: Atlas) {
 @Composable
 internal fun DailyAssetPicker(app: Atlas, current: Asset, choose: (Asset) -> Unit) {
     var query by remember { mutableStateOf("") }
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled=open){ open=false }
     var status by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(emptyList<Asset>()) }
     LaunchedEffect(query, open) {
@@ -189,6 +191,8 @@ internal fun DailyAssetPicker(app: Atlas, current: Asset, choose: (Asset) -> Uni
         catch (_: Exception) { status = "Search unavailable" }
     }
     OutlinedButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
+        AssetIcon(current, 24)
+        Spacer(Modifier.width(8.dp))
         Text("${current.symbol.uppercase()}  ·  ${current.name}  ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (open) {
@@ -197,9 +201,13 @@ internal fun DailyAssetPicker(app: Atlas, current: Asset, choose: (Asset) -> Uni
         if (status.isNotEmpty()) Caption(status)
         if (results.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 180.dp)) {
             items(results) { a ->
-                Column(Modifier.fillMaxWidth().clickable { choose(a); open = false; query = "" }.padding(vertical = 10.dp)) {
-                    Text("${a.symbol.uppercase()}  ·  ${a.name}", color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Caption(if (a.type == "token") "${a.network} · ${a.address.take(6)}…${a.address.takeLast(6)}" else "${a.type} · ${a.id}")
+                Row(Modifier.fillMaxWidth().clickable { choose(a); open = false; query = "" }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssetIcon(a, 32)
+                    Column(Modifier.weight(1f)) {
+                        Text("${a.symbol.uppercase()}  ·  ${a.name}", color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Caption(if (a.type == "token") "${a.network} · ${a.address.take(6)}…${a.address.takeLast(6)}" else "${a.type} · ${a.id}")
+                    }
                 }
             }
         }

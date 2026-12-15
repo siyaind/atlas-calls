@@ -1,5 +1,5 @@
 import { randomBytes, createHash, verify } from 'node:crypto'
-import { walletKey, refreshCalls } from './calls.mjs'
+import { walletKey, refreshCalls, durationLine, defaultBenchmark, forecastLine } from './calls.mjs'
 
 const now = ctx => ctx.now?.() ?? Date.now()
 const hash = token => createHash('sha256').update(token).digest('hex')
@@ -33,17 +33,21 @@ function verified(row, ctx) {
   try {
     const r = JSON.parse(row.record)
     const a = r.asset
+    const {hours=1} = r
     if (row.id !== r.id || row.wallet !== r.wallet || r.replay ||
         !['follow','pass'].includes(r.decision) || !['SOL','USD'].includes(r.benchmark) ||
-        r.dueAt !== r.createdAt + HOUR || r.createdAt < r.quotedAt ||
+        r.dueAt !== r.createdAt + hours*HOUR || r.createdAt < r.quotedAt ||
+        (r.benchmark==='USD' && r.entrySolUsd!==1) ||
+        (r.benchmark==='SOL' && defaultBenchmark(a)==='USD') ||
         r.createdAt > now(ctx) || r.entryUsd <= 0 || r.entrySolUsd <= 0) return null
     const market = a.type === 'token' ? a.network+'/'+a.address : a.type+'/'+a.id
     const signed = [
       'Atlas Calls • Paper decision','No funds move. No spending access.',
       'Wallet '+r.wallet, 'Decision '+r.decision.toUpperCase()+' • '+a.symbol,
+      ...(r.message.includes('\nForecast: ')?[forecastLine(r)]:[]),
       'Market '+market, ...(a.pool ? ['Pool '+a.pool] : []),
       'Reference USD '+r.entryUsd+' vs '+r.benchmark+' USD '+r.entrySolUsd,
-      'Duration 1 hour from acceptance. Compare percentage returns.',
+      durationLine(hours),
       'Quote '+new Date(r.quotedAt).toISOString(), 'Nonce '+r.id, 'Expires '
     ].join('\n')
     const expiry = Date.parse(r.message.slice(signed.length))
@@ -52,6 +56,7 @@ function verified(row, ctx) {
     let correct = null, edgePct = null
     if (r.status === 'resolved') {
       if (r.dueAt > now(ctx) || !(r.exitUsd>0 && r.exitSolUsd>0) ||
+          (r.benchmark==='USD' && r.exitSolUsd!==1) ||
           ![r.exitAt,r.exitBenchmarkAt].every(t=> Math.abs(t-r.dueAt)<=600000)) return null
       edgePct = 100*(r.exitUsd/r.entryUsd - r.exitSolUsd/r.entrySolUsd)
       if (!Number.isFinite(edgePct)) return null
@@ -59,7 +64,8 @@ function verified(row, ctx) {
     }
     // Do not expose other private profile or wallet data.
     return {id:r.id,wallet:r.wallet,market,symbol:a.symbol,createdAt:r.createdAt,dueAt:r.dueAt,
-      decision:r.decision,benchmark:r.benchmark,status:r.status,correct,edgePct,
+      decision:r.decision,benchmark:r.benchmark,hours,status:r.status,correct,edgePct,
+      rankEligible:hours===1 && r.benchmark===defaultBenchmark(a),
       message:r.message,signature:r.signature}
   } catch { return null }
 }
@@ -124,8 +130,9 @@ async function publicView(ctx) {
   }
   const board=people.map(p=>{
     const records=byWallet.get(p.wallet)
-    return {...p,...profile(records),...reputation(records),following:followed.has(p.wallet)}
-  }).sort((a,b)=>(b.reputation??-1)-(a.reputation??-1)||b.scored-a.scored||b.count-a.count||a.wallet.localeCompare(b.wallet))
+    const ranked=records.filter(r=>r.rankEligible)
+    return {...p,...profile(records),...reputation(ranked),rankScored:rates(ranked).scored,following:followed.has(p.wallet)}
+  }).sort((a,b)=>(b.reputation??-1)-(a.reputation??-1)||b.rankScored-a.rankScored||a.wallet.localeCompare(b.wallet))
   board.forEach((p,i)=>p.rank=p.reputation==null?null:i+1)
   const recommended=board.filter(p=>p.wallet!==wallet&&!p.following&&p.count).map(p=>{
     const sharedMarkets = new Set(byWallet.get(p.wallet).map(r=>r.market).filter(m=>ours.has(m))).size

@@ -1,4 +1,5 @@
 import {settleDue,notices} from './tasks.mjs'
+import * as inbox from './notifications.mjs'
 import {thumbnail} from './images.mjs'
 import {createServer} from 'node:http'
 import {DatabaseSync} from 'node:sqlite'
@@ -11,14 +12,15 @@ import {cg,price,ai,fail} from './data.mjs'
 const dir=fileURLToPath(new URL('.',import.meta.url))
 const env=dir+'.env'
 if(existsSync(env))for (const [k,v] of Object.entries(parseEnv(readFileSync(env,'utf8'))))process.env[k]??=v
-const modules=[]
-for(const name of ['research','calls','everyday','intelligence','rwa','community','finance','swap','stream','articles','orders','personal']){
+const modules=[await import('./installation.mjs')]
+for(const name of ['research','calls','everyday','intelligence','rwa','community','finance','swap','stream','articles','orders','personal','discovery']){
   if(existsSync(dir+name+'.mjs'))modules.push(await import('./'+name+'.mjs'))
 }
 mkdirSync(dir+'local',{recursive:true})
 const db=new DatabaseSync(process.env.ATLAS_DB||dir+'local/atlas.sqlite')
 db.exec('PRAGMA journal_mode=WAL;PRAGMA foreign_keys=ON;CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, device TEXT, wallet TEXT, expiry INTEGER)')
 for(const mod of modules)await mod.init?.(db)
+inbox.init(db)
 const settle=()=>settleDue({db,cg,price,fail}).catch(()=>console.error('Settlement deferred'))
 setInterval(settle,60000).unref()
 setTimeout(settle,3000).unref()
@@ -27,7 +29,11 @@ async function handle(req){
  if(!['GET','POST'].includes(req.method)||req.headers.origin)fail(403,'Local app requests only')
  const url=new URL(req.url,'http://localhost')
  const path=url.pathname
- if(path==='/health')return {ok:true,build:2,modules:modules.length,market:process.env.COINGECKO_API_KEY?'configured':'public'}
+ if(path==='/health')return {ok:true,build:2,release:'1.7.0',androidBuild:12,modules:modules.length,market:process.env.COINGECKO_API_KEY?'configured':'public'}
+ if(path==='/notifications/dispatch'){
+  if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)fail(401,'Unauthorized')
+  return inbox.dispatch({db,cg,price,ai,fail,method:'GET',body:{},q:{}},modules)
+ }
  const device=req.headers['x-atlas-device']
  if(!/^[a-zA-Z0-9_-]{20,128}$/.test(device||''))fail(401,'Unknown device')
  const token=(req.headers.authorization||'').replace(/^Bearer /,'')
@@ -45,6 +51,10 @@ async function handle(req){
  let body={}
  if(bytes)try{body=JSON.parse(Buffer.concat(chunks));if(!body||typeof body!=='object'||Array.isArray(body))throw Error()}catch{fail(400,'Invalid request')}
  const ctx={db,method:req.method,path,q:Object.fromEntries(url.searchParams),body,actor:wallet?'wallet:'+wallet:'device:'+device,device,wallet,token,createSession,cg,price,ai,fail}
+ if(path.startsWith('/notifications/')){
+  const result=await inbox.notifications(ctx,modules)
+  if(result!==undefined)return result
+ }
  if(path==="/notices" && req.method==="POST")return notices(ctx,modules)
  for(const mod of modules){
    const result=await mod.handle(ctx)

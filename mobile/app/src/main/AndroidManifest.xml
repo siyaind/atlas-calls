@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="solana-wallet"/></intent>
     <intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent></queries>
     <application android:name=".AtlasApplication" android:allowBackup="false"
@@ -9,7 +10,46 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="com.atlascalls.app.camera" android:exported="false" android:grantUriPermissions="true">
           <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/camera_paths"/>
         </provider>
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/>
+        <service android:name=".WalletHandoff" android:foregroundServiceType="shortService" android:exported="false"/>
+        <service android:name=".AtlasMessaging" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
+        </service>
+        <activity android:name=".WidgetSetup" android:exported="true" android:excludeFromRecents="true"
+            android:label="Atlas widgets">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
+        </activity>
+        <receiver android:name=".NewsProvider" android:exported="false" android:label="@string/widget_news">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_news"/>
+        </receiver>
+        <receiver android:name=".LevelsProvider" android:exported="false" android:label="@string/widget_levels">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_levels"/>
+        </receiver>
+        <receiver android:name=".MovesProvider" android:exported="false" android:label="@string/widget_moves">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_moves"/>
+        </receiver>
+        <receiver android:name=".EventsProvider" android:exported="false" android:label="@string/widget_events">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_events"/>
+        </receiver>
+        <receiver android:name=".FuturesProvider" android:exported="false" android:label="@string/widget_futures">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_futures"/>
+        </receiver>
+        <receiver android:name=".MatchesProvider" android:exported="false" android:label="@string/widget_matches">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_matches"/>
+        </receiver>
+        <receiver android:name=".PortfolioProvider" android:exported="false" android:label="@string/widget_portfolio">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_portfolio"/>
+        </receiver>
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|uiMode|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

@@ -50,7 +50,7 @@ export async function price(asset,at){
     return atPrice(seriesFor(s),at)
    }
    if(type==='rwa'){
-    const r=await cg('/rwas/'+checked(id)+'/market_chart',{days:1},60)
+    const r=await cg('/rwas/'+checked(id)+'/market_chart',{days:now-at>=86400000-600000?7:1},60)
     return atPrice(r.tokenized_prices||[],at)
    }
    const s=await cg('/coins/'+checked(id)+'/market_chart/range',{vs_currency:'usd',from:Math.floor(at/1000)-3600,to:Math.floor(at/1000)},60)

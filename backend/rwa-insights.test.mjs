@@ -32,11 +32,15 @@ test('alerts require fresh readings and notify once per threshold crossing per d
  await handle(request)
  assert.equal((await checkPremiums({...base,device:'d2'})).length,0)
  assert.match((await checkPremiums(base))[0].title,/Premium/)
+ await handle(request)
  assert.equal((await checkPremiums(base)).length,0)
  price=100
  assert.equal((await checkPremiums(base)).length,0)
  stale=true; price=97
- assert.equal((await checkPremiums(base)).length,0)
+ await assert.rejects(handle(request),{status:422})
+ const unavailable=await checkPremiums(base)
+ assert.equal(unavailable.length,0)
+ assert.equal(unavailable.partial,true)
  stale=false
  assert.match((await checkPremiums(base))[0].title,/Discount/)
  await handle({...request,body:{...request.body,enabled:false}})

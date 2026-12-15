@@ -9,26 +9,29 @@ const list=({db,device})=>db.prepare('SELECT id,inputMint,outputMint,amount,targ
 
 async function reconcile(ctx){
  const pending=list(ctx).filter(x=>['Submitted','Pending','Uncertain'].includes(x.status)&&x.signature)
- if(!pending.length)return
+ if(!pending.length)return true
  const result=await rpc().getSignatureStatuses(pending.map(x=>x.signature),{searchTransactionHistory:true}).catch(()=>null)
- if(!result)return
+ if(result?.value?.length!==pending.length)return false
  for(const [i,res] of result.value.entries()){
    if(!['confirmed','finalized'].includes(res?.confirmationStatus))continue
    complete(ctx,pending[i],res.err?'Failed':'Confirmed',pending[i].signature)
  }
+ return true
 }
 export async function checkOrders(ctx){
- await reconcile(ctx)
+ const reconciled=await reconcile(ctx)
  const now=Date.now()
  const results=await Promise.allSettled(list(ctx).filter(x=>x.status==='Active'&&x.due<=now).map(async x=>{
   const hit=x.cadence>0||await marketFloor(x)
   if(hit===!!x.triggered)return
   const changed=ctx.db.prepare("UPDATE swap_plans SET triggered=? WHERE device=? AND id=? AND status='Active' AND triggered=? AND due=?")
     .run(+hit,ctx.device,x.id,x.triggered,x.due)
-  if(hit&&changed.changes)return {title:x.cadence?'Recurring swap due':'Limit reached',
+  if(hit&&changed.changes)return {kind:'order',orderId:x.id,title:x.cadence?'Recurring swap reminder':'Target quote reached',
     body:x.amount+' '+short(x.inputMint)+' → '+short(x.outputMint)+' · Approval required'}
  }))
- return results.map(r=>r.value).filter(Boolean)
+ const events=results.map(r=>r.value).filter(Boolean)
+ if(!reconciled||results.some(r=>r.status==='rejected'))events.partial=true
+ return events
 }
 
 const chains={
@@ -65,12 +68,12 @@ export async function handle(ctx){
  if(path==='/swap/bridge'&&method==='POST')return bridge(ctx)
  if(path!=='/orders')return
  if(method==='GET'){
-  await reconcile(ctx)
-  return {plans:list(ctx)}
+  const reconciled=await reconcile(ctx)
+  return {plans:list(ctx),partial:!reconciled}
  }
  if(method!=='POST')fail(405,'Invalid method')
  if(body.remove){
-  db.prepare("DELETE FROM swap_plans WHERE device=? AND id=? AND status!='Pending'").run(device,body.remove)
+  db.prepare("DELETE FROM swap_plans WHERE device=? AND id=? AND status NOT IN ('Pending','Submitted','Uncertain')").run(device,body.remove)
   return {plans:list(ctx)}
  }
  const {inputMint,outputMint,amount,slippageBps,cadence,target}=body

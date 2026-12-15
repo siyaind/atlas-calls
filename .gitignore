@@ -24,6 +24,20 @@ dist/
 **/keystore.properties
 **/secrets.properties
 **/google-services.json
+**/.vercel/
+**/.npmrc
+*.idsig
+*.der
+*.p8
+*.pkcs12
+**/key.properties
+**/signing.properties
+**/*service-account*.json
+**/*serviceAccount*.json
+**/*firebase-adminsdk*.json
+**/credentials.json
+**/atlas-export-*.json
+web/lib/local/
 
 # Local project notes and template artwork
 /ATLAS-CALLS-ROADMAP.md

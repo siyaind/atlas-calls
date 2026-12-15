@@ -15,6 +15,47 @@ const make = (t, dependencies={})=>{
     cg:async()=>{throw new Error('offline');},price:async()=>({usd:100}),...dependencies,...extra
   });
 };
+test('portfolio cross-rates convert USD with fiat per BTC and tolerate missing exchange data',async t=>{
+  let requests=0
+  const rates={usd:{value:50000},inr:{value:4100000},eur:{value:45000},gbp:{value:40000}}
+  const api=make(t,{cg:async path=>{
+    if(path!=='/exchange_rates')throw Error('offline')
+    requests++
+    return {rates}
+  }})
+  const fetch=currency=>api('/portfolio',undefined,{q:{currency}})
+  await fetch('EUR')
+  await api('/portfolio/manual',{asset:sol,quantity:2})
+  assert.equal((await fetch('USD')).conversion,undefined)
+  assert.equal((await fetch('XYZ')).conversion,undefined)
+  assert.equal(requests,0)
+  for(const [currency,amount] of [['INR',16400],['EUR',180],['GBP',160]]){
+    const before=Date.now()
+    const d=await fetch(currency)
+    assert.equal(d.totalUsd,200)
+    assert.equal(d.conversion.amount,amount)
+    assert.equal(d.conversion.currency,currency)
+    assert.ok(d.conversion.fetchedAt>=before&&d.conversion.fetchedAt<=Date.now())
+  }
+  rates.usd.value=0
+  assert.equal((await fetch('INR')).conversion,undefined)
+  assert.equal((await api('/portfolio',undefined,{q:{currency:'EUR'},cg:async()=>{throw Error('offline')}})).totalUsd,200)
+})
+test('deduplicates identical rules even after a hit and preserves rearming across retries',async t=>{
+  let usd=120
+  const api=make(t,{price:async()=>({usd})})
+  const request={asset:sol,direction:'above',target:100}
+  const id=(await api('/alerts',request)).rules[0].id
+  assert.equal((await api('/alerts/evaluate',{})).events.length,1)
+  const retry=await api('/alerts',{...request,asset:{...sol,symbol:'sol'}})
+  assert.equal(retry.rules.length,1)
+  assert.equal(retry.rules[0].id,id)
+  assert.equal((await api('/alerts/evaluate',{})).events.length,1)
+  const other=(await api('/alerts',{...request,target:130})).rules[0].id
+  await assert.rejects(api('/alerts',{...request,id:other}),/already exists/)
+  usd=99;await api('/alerts/evaluate',{})
+  usd=110;assert.equal((await api('/alerts/evaluate',{})).events.length,2)
+})
 test('independent manual and watchlist mutations are scoped to a single device',async t=>{
   const api = make(t);
   await api('/watchlist',{asset:sol,watched:true});
@@ -92,7 +133,81 @@ test('market pagination, trending rows and validation',async t=>{
   assert.equal((await api('/markets',undefined,{q:{view:'trending'}})).items[0].priceUsd,122.5);
   await assert.rejects(api('/markets',undefined,{q:{page:'NaN'}}),{status:400});
 });
+test('watchlist, alerts and manual holdings backfill missing logos and preserve provider wallet icons',async t=>{
+  const logo='https://coin-images.coingecko.com/coins/images/4128/small/solana.png';
+  const icon='https://assets.geckoterminal.com/lztstl4hsiurvhwj8dle33qm9r14';
+  const api=make(t,{cg:async path=>path==='/coins/markets'?[{id:sol.id,image:logo}]:
+    {data:{attributes:{total_holdings:1,balances:[
+      {token_type:'spl',address:'mint',balance:1,symbol:'OTHER',image_url:icon}
+    ]}}}});
+  await api('/watchlist',{asset:sol,watched:true});
+  await api('/portfolio/manual',{asset:sol,quantity:1});
+  await api('/portfolio/wallet',{address:wallet});
+  await api('/alerts',{asset:sol,direction:'below',target:100});
+  assert.equal((await api('/watchlist')).items[0].asset.image,logo);
+  assert.deepEqual((await api('/portfolio')).positions.map(p=>p.asset.image),[logo,icon]);
+  assert.equal((await api('/alerts')).rules[0].asset.image,logo);
+});
 const evm='0x'+'a'.repeat(40);
+test('change reconciles manual edits, state refreshes, removals and incomplete coverage',async t=>{
+  let now=1000,usd=100;
+  const api=make(t,{now:()=>now,price:async()=>({usd})});
+  const set=quantity=>api('/portfolio/manual',{asset:sol,quantity});
+  await set(2);
+  assert.equal((await api('/portfolio')).change,undefined);
+  now=2000;
+  usd=null;
+  assert.equal((await api('/portfolio')).change,undefined);
+  now=3000;
+  await set(3);
+  usd=110;
+  const {change}=await api('/portfolio');
+  assert.equal(change.since,1000);
+  assert.equal(change.marketUsd,20);
+  assert.equal(change.balanceUsd,110);
+  assert.equal(change.drivers[0].asset.id,'solana');
+  assert.equal(change.drivers[0].marketUsd,20);
+  now=4000;
+  assert.deepEqual((await api('/portfolio')).change,change);
+  assert.equal((await api('/portfolio',undefined,{device:'other'})).change,undefined);
+  now=5000;
+  await set(null);
+  assert.deepEqual((await api('/portfolio')).change,{since:3000,marketUsd:0,balanceUsd:-330,drivers:[]});
+  await set(1);
+  assert.equal((await api('/portfolio')).change.balanceUsd,110);
+});
+test('wallet scope and missing wallet sync never generate artificial attribution',async t=>{
+  let now=100,usd=100,online=true;
+  const api=make(t,{now:()=>now,price:async()=>({usd}),cg:async path=>{
+    if(!online || !path.includes('/balances'))throw Error('offline');
+    return {data:{attributes:{total_holdings:1,balances:[
+      {token_type:'native',balance:'3',price_usd:usd}
+    ]}}};
+  }});
+  await api('/portfolio/manual',{asset:sol,quantity:2});
+  await api('/portfolio');
+  const scoped=()=>api('/portfolio',undefined,{wallet});
+  now=200;
+  assert.equal((await scoped()).change,undefined);
+  online=false;
+  now=300;
+  assert.equal((await scoped()).change,undefined);
+  online=true;usd=90;now=400;
+  const {change}=await scoped();
+  assert.equal(change.marketUsd,-50);
+  assert.deepEqual(change.drivers.map(d=>d.marketUsd),[-50]);
+  assert.equal(change.balanceUsd,0);
+  assert.equal(change.since,200);
+  assert.equal((await api('/portfolio')).change.marketUsd,-20);
+});
+test('single listed watchlist and RWA show daily move without a second coin',async t=>{
+  const api=make(t,{cg:async path=>path==='/simple/price'?{solana:{usd:95,usd_24h_change:-5}}:
+    path==='/rwas/gold'?{tokenized_market_data:{current_price:4000,price_change_percentage_24h:2}}:[]});
+  await api('/watchlist',{asset:sol,watched:true});
+  assert.equal((await api('/watchlist')).items[0].change24h,-5);
+  await api('/watchlist',{asset:{id:'gold',symbol:'XAU',type:'rwa',name:'Gold'},watched:true});
+  assert.equal((await api('/watchlist')).items[0].change24h,2);
+});
 test('multichain balances are fetched by network family and preserve token identities',async t=>{
   const queried=[];
   const api=make(t,{cg:async(path,{networks})=>{

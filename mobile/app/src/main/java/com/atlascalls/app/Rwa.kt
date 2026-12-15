@@ -22,6 +22,7 @@ import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 
 private val marketClock = DateTimeFormatter.ofPattern("MMM d, HH:mm z").withZone(ZoneId.systemDefault())
 private fun quoteTime(row: JSONObject): String =
@@ -74,7 +75,7 @@ fun RwaScreen(app: Atlas) {
         if (error) item { TextButton(onClick = { refresh++ }) { Text("Retry markets") } }
         else if (body == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         else if (rows.isEmpty()) item { Caption("No matching assets") }
-        else item { Caption("Tokenized market  ·  USD  ·  24h") }
+        else item { Caption("CoinGecko  ·  Tokenized market  ·  USD  ·  24h") }
         items(rows) { row ->
             val a = Asset.from(row.getJSONObject("asset"))
             Row(Modifier.fillMaxWidth().clickable { id = a.id }.padding(vertical = 4.dp),
@@ -107,6 +108,8 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
     var holdings by remember(id) { mutableStateOf<JSONObject?>(null) }
     var error by remember(id) { mutableStateOf(false) }
     var holdingsError by remember(id) { mutableStateOf(false) }
+    var sort by rememberSaveable(id) { mutableStateOf("Volume") }
+    var solanaOnly by rememberSaveable(id) { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(id, refresh) {
         error = false
@@ -115,9 +118,10 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = true }
     }
-    LaunchedEffect(id, refresh, app.wallet.address) {
+    LaunchedEffect(id, refresh, app.wallet.address,app.wallet.session,app.hideBalances) {
         holdings = null
         holdingsError = false
+        if(app.hideBalances)return@LaunchedEffect
         try { holdings = app.api("/rwa/exposure?id=${enc(id)}") }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { holdingsError = true }
@@ -139,9 +143,21 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
             val ref = data.optJSONObject("ref")
             val event = data.optJSONObject("calendar")?.optJSONObject("event")
             val products = data.getJSONArray("products").objects()
+            val eligible = products.filter { !solanaOnly || it.getJSONObject("asset").optString("address").isNotBlank() }
+            val comparable = eligible.count { freshGap(it,ref) }
+            val canSortGap = comparable > 0 && ref?.optBoolean("stale") == false
+            val order = if (sort == "Closest gap" && !canSortGap) "Volume" else sort
+            val ranked = when (order) {
+                "Closest gap" -> eligible.sortedBy { if(freshGap(it,ref))abs(it.optDouble("gap")) else Double.POSITIVE_INFINITY }
+                "Issuer" -> eligible.sortedBy { it.getString("issuer").lowercase() }
+                else -> eligible.sortedByDescending { it.optDouble("volume", -1.0) }
+            }
             val rules = data.optJSONArray("rules")?.objects().orEmpty()
             item {
-                Heading("${asset.name}  ·  ${asset.symbol}")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssetIcon(asset, 36)
+                    Heading("${asset.name}  ·  ${asset.symbol}")
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     WatchButton(app, asset)
                     TextButton(onClick = { app.go("asset", asset) }) { Text("Research") }
@@ -149,7 +165,7 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
             }
             item {
                 AtlasCard {
-                    Caption("Tokenized aggregate  ·  ${quoteTime(data)}")
+                    Caption("CoinGecko · Tokenized aggregate · ${quoteTime(data)}")
                     Heading(data.dailyMoney("priceUsd"))
                     HorizontalDivider(color = Line)
                     if (ref == null) Caption("Independent quote unavailable")
@@ -158,7 +174,7 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
                         Heading("${ref.dailyMoney("priceUsd")} / ${ref.getString("unit")}")
                         val time = marketClock.format(Instant.ofEpochMilli(ref.getLong("at")))
                         Caption("${ref.getString("source")}  ·  $time")
-                        if (ref.optBoolean("stale")) Text("Last reported price", color = Coral, fontSize = 13.sp)
+                        if (ref.optBoolean("stale")) Text("Stale reference", color = Coral, fontSize = 13.sp)
                     }
                     RwaSpread(app, id, data, ref, rules, "") { refresh++ }
                     if (event != null) {
@@ -174,7 +190,8 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
             item {
                 AtlasCard {
                     Caption("Your exposure")
-                    if (holdingsError) Caption("Portfolio unavailable")
+                    if (app.hideBalances) Caption("Balances hidden")
+                    else if (holdingsError) Caption("Portfolio unavailable")
                     else if (exposure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                     else {
                         Heading(exposure.dailyMoney("usd"))
@@ -189,12 +206,25 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
                     }
                 }
             }
-            item { RwaHistory(app, id, data.optString("kind")) }
-            item { Heading("Issuer tokens  ·  ${products.size}") }
-            items(products) { row ->
+            item {
+                Heading("Issuer tokens  ·  ${eligible.size}")
+                if (products.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Volume", "Closest gap", "Issuer").forEach { label ->
+                            FilterChip(order == label, { sort = label }, { Text(label) },
+                                enabled = label != "Closest gap" || canSortGap)
+                        }
+                        FilterChip(solanaOnly, { solanaOnly = !solanaOnly }, { Text("Solana") })
+                    }
+                    Caption(if (eligible.isEmpty()) "No Solana tokens" else "$comparable of ${eligible.size} with reference gaps")
+                }
+            }
+            items(ranked, key = { it.getJSONObject("asset").getString("id") }) { row ->
                 val token = Asset.from(row.getJSONObject("asset"))
                 AtlasCard(onClick = { app.go("asset", token) }) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        AssetIcon(token, 28)
                         Text(token.symbol, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = Mint)
                         Text(row.dailyMoney("priceUsd"), color = Ink, fontWeight = FontWeight.SemiBold)
                     }
@@ -210,9 +240,10 @@ private fun Comparison(app: Atlas, id: String, directory: () -> Unit) {
                         }
                     }
                     if (token.address.isNotEmpty()) Caption("Solana  ·  ${token.address.take(6)}…${token.address.takeLast(6)}")
-                    if (!row.isNull("updated")) Caption(quoteTime(row))
+                    if (!row.isNull("updated")) Caption("CoinGecko · ${quoteTime(row)}")
                 }
             }
+            item { RwaHistory(app, id, data.optString("kind")) }
         }
     }
 }

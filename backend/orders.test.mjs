@@ -55,9 +55,12 @@ test('limit order validates ownership and target, fires once and can be cancelle
  sources(t)
  const x=(await handle(ctx)).plans[0]
  assert.throws(()=>planFor({...ctx,device:'other'},x.id),{status:409})
- assert.equal((await checkOrders(ctx)).length,1)
+ const reminders=await checkOrders(ctx)
+ assert.equal(reminders.length,1)
+ assert.equal(reminders[0].orderId,x.id)
  assert.equal((await checkOrders(ctx)).length,0)
- const q=await swap({...ctx,path:'/swap/quote',body:{plan:x.id,amount:'9999'}})
+ await assert.rejects(swap({...ctx,path:'/swap/quote',body:{plan:x.id,amount:'9999'}}),{status:409})
+ const q=await swap({...ctx,path:'/swap/quote',body:{plan:x.id}})
  assert.equal(q.fee,'0.001')
  assert.equal((await handle({...ctx,body:{remove:x.id}})).plans.length,0)
  assert.throws(()=>claim(ctx,x),{status:409})
@@ -112,4 +115,17 @@ test('other wallet token authorities cannot be writable through a router',async(
  const connection={getMultipleAccountsInfo:async()=>[{owner:TOKEN_PROGRAM_ID,data:Buffer.concat([mint.toBuffer(),wallet.toBuffer()])}]}
  await assert.rejects(guardWritable(connection,instructions,[wallet]),/Unrelated wallet/)
  await guardWritable(connection,instructions,[wallet,mint])
+})
+
+test('missing quotes leave reminders active and report partial checks',async t=>{
+ const ctx=create()
+ const [x]=(await handle(ctx)).plans
+ t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}))
+ const events=await checkOrders(ctx)
+ assert.equal(events.length,0)
+ assert.equal(events.partial,true)
+ claim(ctx,x,'test-id')
+ complete(ctx,x,'Uncertain','test-id')
+ const response=await handle({...ctx,body:{remove:x.id}})
+ assert.equal(response.plans[0].status,'Uncertain')
 })

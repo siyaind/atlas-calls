@@ -17,6 +17,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+internal fun freshGap(entry:JSONObject,ref:JSONObject?):Boolean{
+    if(ref==null||ref.optBoolean("stale")||!entry.optDouble("gap").isFinite())return false
+    if(ref.text("unit")=="share"&&ref.text("session")!="Regular session")return false
+    val now=System.currentTimeMillis()
+    val spot=readTime(entry.text("updated"))
+    val base=ref.optLong("at")
+    return now-spot in -60000L until 1200000L&&now-base in -60000L until 1200000L&&kotlin.math.abs(spot-base)<=1200000L
+}
+
 @Composable
 internal fun RwaSpread(app: Atlas, id: String, entry: JSONObject, ref: JSONObject?, rules: List<JSONObject>, token: String, changed: () -> Unit) {
     val saved = rules.firstOrNull { it.getString("token") == token }
@@ -28,6 +37,8 @@ internal fun RwaSpread(app: Atlas, id: String, entry: JSONObject, ref: JSONObjec
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val ctx = app.activity
+    val available=freshGap(entry,ref)
+    val muted=preferences(ctx).mode("rwa")=="Off"
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     fun save(active: Boolean) {
         val value = threshold.replace(',', '.').toDoubleOrNull()
@@ -43,6 +54,7 @@ internal fun RwaSpread(app: Atlas, id: String, entry: JSONObject, ref: JSONObjec
                 app.api("/rwa/alert", body)
                 if (active) {
                     scheduleAtlasChecks(ctx)
+                    refreshInbox(ctx)
                     if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                         permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
@@ -57,25 +69,28 @@ internal fun RwaSpread(app: Atlas, id: String, entry: JSONObject, ref: JSONObjec
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             if (gap.isFinite() && ref != null) {
-                Text(pct(gap) + when { gap > 0 -> " premium"; gap < 0 -> " discount"; else -> " at par" }, color = Ink)
-                Caption("vs 1 " + ref.getString("symbol") + " " + ref.getString("unit"))
+                val stale = !available
+                Text(pct(gap) + " nominal gap", color = if (stale) Coral else Ink)
+                Caption((if (stale) "Paused · " else "") + "vs 1 " + ref.getString("symbol") + " " + ref.getString("unit"))
             } else Caption("Spread unavailable")
         }
-        TextButton(onClick = { dialog = true }) {
+        TextButton(onClick = { dialog = true },enabled=saved!=null||available) {
             Text(if (saved != null) "±" + saved.getString("threshold") + "%" else "Alert")
         }
     }
     if (dialog) AlertDialog(
         onDismissRequest = { if (!busy) dialog = false },
-        title = { Text("Premium or discount") },
+        title = { Text("Nominal gap alert") },
         text = {
             Column {
                 OutlinedTextField(threshold, { threshold = it.take(10); error = "" }, singleLine = true,
                     label = { Text("Absolute gap · %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                if(!available)Caption("Waiting for fresh prices during the reference market session")
+                if(muted)TextButton({dialog=false;app.tab("alerts");app.alertPage=2}){Text("Alerts off · Settings")}
                 if (error.isNotBlank()) Text(error, color = Coral)
             }
         },
-        confirmButton = { TextButton(onClick = { save(true) }, enabled = !busy && ref != null) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { save(true) }, enabled = !busy && available && !muted) { Text("Save") } },
         dismissButton = {
             Row {
                 if (saved != null) TextButton(onClick = { save(false) }, enabled = !busy) { Text("Remove", color = Coral) }

@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_surface"
+    android:paddingStart="15dp" android:paddingEnd="10dp" android:paddingBottom="9dp" android:gravity="center_vertical" android:paddingTop="10dp">
+    <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/atlas_logo" android:contentDescription="Atlas"/>
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textStyle="bold" android:textColor="@color/widget_tint" android:textSize="17sp" android:text="@string/widget_matches"/>
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/widget_text" android:textSize="14sp" android:text="@string/detail_matches"/>
+</LinearLayout>

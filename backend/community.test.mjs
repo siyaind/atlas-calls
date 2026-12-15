@@ -29,14 +29,32 @@ function fixture(t) {
   state.view=(i,group='')=>community.handle({...ctx(i),method:'GET',path:'/community',q:{group}})
   state.public=(i=-1,caller='')=>community.handle({...ctx(i),method:'GET',path:'/community/public',q:{caller}})
   state.send=(i,action,body)=>community.handle({...ctx(i),method:'POST',path:'/community/'+action,body})
-  state.submit=async(i,decision='follow',id='bitcoin')=>{
+  state.submit=async(i,decision='follow',id='bitcoin',terms={})=>{
     const draft=await calls.handle({...ctx(i),method:'POST',path:'/calls/challenge',
-      body:{asset:{id,type:'coin',symbol:id==='bitcoin'?'BTC':'ETH',name:id},decision}})
+      body:{asset:{id,type:'coin',symbol:id==='bitcoin'?'BTC':'ETH',name:id},decision,...terms}})
     const signature=sign(null,Buffer.from(draft.message),users[i].privateKey).toString('base64')
-    return (await calls.handle({...ctx(i),method:'POST',path:'/calls',body:{id:draft.id,signature}})).call
+    return (await calls.handle({...ctx(i),method:'POST',path:'/calls',body:{id:draft.id,signature,...terms}})).call
   }
   return state
 }
+
+test('legacy proofs, longer signed horizons and private journal isolation',async t=>{
+  const f=fixture(t)
+  await f.send(0,'profile',{enabled:true,name:'Caller'})
+  const first=await f.submit(0)
+  f.db.prepare("UPDATE calls SET record=json_remove(record,'$.hours') WHERE id=?").run(first.id)
+  const second=await f.submit(0,'follow','ethereum',{hours:24,benchmark:'USD',source:'secret desk',reason:'secret thesis'})
+  f.advance(24*HOUR)
+  f.price=150
+  const view=await f.public(1)
+  assert.equal(view.board[0].rankScored,1)
+  assert.equal(view.board[0].scored,2)
+  assert.deepEqual(view.feed.map(r=>r.hours),[24,1])
+  assert.doesNotMatch(JSON.stringify(view),/secret desk|secret thesis/)
+  f.db.prepare("UPDATE calls SET record=json_set(record,'$.hours',4,'$.dueAt',?) WHERE id=?")
+    .run(second.createdAt+4*HOUR,second.id)
+  assert.equal((await f.public()).feed.length,1)
+})
 
 test('private membership, owner-only expiring invitations, one use and removal',async t=>{
   const {send,view,advance}=fixture(t)

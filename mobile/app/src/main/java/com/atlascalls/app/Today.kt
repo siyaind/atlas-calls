@@ -25,7 +25,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
     var error by remember { mutableStateOf(false) }
     LaunchedEffect(refresh){
         error=false
-        try{snapshot=app.api("/today")}catch(e:Exception){error=true}
+        try{snapshot=app.api("/today")}catch(e:CancellationException){throw e}catch(e:Exception){error=true}
+    }
+    var personal by remember(app.wallet.session){mutableStateOf<JSONObject?>(null)}
+    var unavailable by remember(app.wallet.session){mutableStateOf(false)}
+    LaunchedEffect(refresh,app.wallet.session){
+        unavailable=false
+        try{personal=app.api("/dashboard"); ensureActive()}
+        catch(e:CancellationException){throw e}
+        catch(_:Exception){unavailable=true}
     }
     val d=snapshot
     val markets=d?.optJSONArray("coins")?.objects().orEmpty().filter { it.has("price") }
@@ -34,14 +42,80 @@ import androidx.compose.ui.graphics.vector.ImageVector
         item {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Panel).clickable{app.search()}.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Icon(Icons.Default.Search,null,tint=Muted,modifier=Modifier.size(20.dp))
-                Text("Search coins, tokens & RWAs",color=Muted,fontSize=15.sp)
+                Text("Search tokens, contracts & RWAs",color=Muted,fontSize=15.sp)
             }
         }
         item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(Color(0xFF193531),Panel))).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                OutlinedButton({app.trackWallet()},Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Track wallet")}
+                OutlinedButton({app.megafilter()},Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Megafilter")}
+                OutlinedButton({app.scan()},Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Scan")}
+            }
+        }
+        if(personal?.let{it.isNull("calls")&&it.isNull("portfolio")&&it.list("watched").isEmpty()}==true)item{
+            AtlasCard(onClick={app.tab("calls")}){
+                Text("Paper calls",color=Mint,fontWeight=FontWeight.SemiBold)
+                Heading("Would your tip have beaten SOL?")
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text("Historical replay  ›",color=Mint,modifier=Modifier.weight(1f))
+                    TextButton({app.go("call",Solana)}){Text("New call")}
+                }
+            }
+        }
+        if(unavailable||personal?.optBoolean("partial")==true||error&&d!=null)item {
+            TextButton({refresh++}){Text("Some data unavailable · Retry",color=Coral)}
+        }
+        personal?.let { brief ->
+            brief.optJSONObject("portfolio")?.let { p ->
+                item {
+                    SectionLink("Portfolio"){app.tab("portfolio")}
+                    if(app.hideBalances)Heading("••••••") else Text((if(p.optBoolean("partial"))"Partial · " else "")+usd(p.optDouble("totalUsd")),fontSize=26.sp,fontWeight=FontWeight.Bold)
+                    if(!app.hideBalances)p.optJSONObject("change")?.let { PortfolioChange(app,it) }
+                }
+            }
+            brief.optJSONObject("calls")?.let { c ->
+                item { AtlasCard(onClick={app.tab("calls");app.focusedCallId=c.optJSONObject("latest")?.text("id").orEmpty()}) {
+                    Heading("Paper calls · "+c.optInt("active")+" active")
+                    val clock=java.text.SimpleDateFormat("MMM d · HH:mm",java.util.Locale.getDefault())
+                    if(!c.isNull("next"))Caption("Next review · "+clock.format(java.util.Date(c.getLong("next"))))
+                    c.optJSONObject("latest")?.let { last ->
+                        val edge=last.optDouble("edgePct")
+                        Caption("Latest result · "+clock.format(java.util.Date(last.getLong("at"))))
+                        val verdict=when{last.isNull("correct")->"Tie";last.optBoolean("correct")->"Correct";else->"Miss"}
+                        Text("${last.text("symbol")} · ${forecastLabel(last.text("decision"),last.text("benchmark"))} · ${last.optInt("hours",1)}h")
+                        Text(verdict,color=when(verdict){"Correct"->Mint;"Miss"->Coral;else->Muted},fontWeight=FontWeight.Bold)
+                        Caption("Asset performance · %+.2f pp vs %s".format(edge,last.optString("benchmark")))
+                    }
+                    if(c.optInt("unavailable")>0)Caption("Awaiting reliable prices · "+c.getInt("unavailable"))
+                }}
+            }
+            val watched=brief.optJSONArray("watched")?.objects().orEmpty()
+            if(watched.isNotEmpty()) item {
+                Heading("Watchlist")
+                watched.forEach { row ->
+                    val a=Asset.from(row.getJSONObject("asset"))
+                    val v=row.optDouble("change24h")
+                    AssetLine(a,tail={
+                        Text(usd(row.optDouble("priceUsd")))
+                        if(v.isFinite())Text(pct(v)+" 24h",color=if(v<0)Coral else Mint,fontSize=12.sp)
+                    }){app.go("asset",a)}
+                }
+            }
+        }
+        item{
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Quick("News","news",Icons.Default.Star,app)
+                Quick("Swap","swap",Icons.Default.Refresh,app)
+                Quick("RWAs","rwa",Icons.Default.Info,app)
+                Quick("Circles","community",Icons.Default.Person,app)
+                Quick("Risk","finance",Icons.Default.Lock,app)
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(Mint.copy(.12f),Panel))).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                     Text("Global market cap",color=Ink,fontSize=14.sp)
-                    Icon(Icons.Default.Refresh,"Refresh",tint=Muted,modifier=Modifier.size(24.dp).clickable {refresh++})
+                    IconButton({refresh++}){Icon(Icons.Default.Refresh,"Refresh",tint=Muted)}
                 }
                 if(d==null){if(error)TextButton({refresh++}){Text("Retry")}else Loading()}
                 else {
@@ -59,15 +133,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
                 }
             }
         }
-        item{
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                Quick("Scan","scan",Icons.Default.Search,app)
-                Quick("Swap","swap",Icons.Default.Refresh,app)
-                Quick("Research","intelligence",Icons.Default.Info,app)
-                Quick("Circles","community",Icons.Default.Person,app)
-                Quick("Risk","finance",Icons.Default.Lock,app)
-            }
-        }
+        item { WidgetShortcut(app) }
         if(movers.isNotEmpty())item{
             SectionLink("Market movers") {app.tab("markets")}
             Spacer(Modifier.height(6.dp))
@@ -129,26 +195,65 @@ import androidx.compose.ui.graphics.vector.ImageVector
 }
 @Composable fun AssetScreen(app:Atlas) {
     val original=app.asset
-    var days by remember{mutableStateOf("1")}
+    var header by remember(original) { mutableStateOf(original) }
+    var currentPrice by remember(original){mutableDoubleStateOf(Double.NaN)}
+    var days by androidx.compose.runtime.saveable.rememberSaveable(original.dailyKey()){mutableStateOf(app.activity.getSharedPreferences("appearance",0).getString("period","7")!!)}
+    var crossAt by remember(original,days){mutableLongStateOf(0)}
+    var revision by remember(original,days){mutableIntStateOf(0)}
+    var outdated by remember(original,days){mutableStateOf(false)}
+    LaunchedEffect(crossAt){
+        if(crossAt>0L){
+            val wait=if(revision==0)0L else 90000L
+            delay(wait)
+            outdated=false
+            revision++
+        }
+    }
     val query="type="+enc(original.type)+"&id="+enc(original.id)+"&network="+enc(original.network)+"&address="+enc(original.address)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            AssetIcon(original,46)
+            AssetIcon(header,46)
             Column(Modifier.weight(1f)){Heading(original.symbol);Caption(original.name)}
-            WatchButton(app,original)
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+            WatchButton(app,header)
+            TokenAlert(app,header,currentPrice)
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             listOf("1" to "1D","7" to "1W","30" to "1M","90" to "3M").forEach{(n,t)-> FilterChip(selected=days==n,onClick={days=n},label={Text(t)})}
         }
-        Load("/research?$query&days=$days",app){ d->
+        Load("/research?$query&days=$days",app,revision){ d->
             val a=Asset.from(d.getJSONObject("asset"))
-            LiveChart(d,query)
+            LaunchedEffect(a,original) {
+                if (a.dailyKey() == original.dailyKey() && approvedAssetImage(a.image)) {
+                    header = original.copy(image = a.image)
+                }
+            }
+            val identity=when {
+                a.address.isNotBlank() -> a.network.uppercase()+" · "+a.address
+                a.type=="rwa" -> "Underlying · "+a.id
+                else -> "CoinGecko · "+a.id
+            }
+            if(a.type=="token")androidx.compose.foundation.text.selection.SelectionContainer { Caption(identity) }
+            LiveChart(d,query,days,onZoneCross={outdated=true;crossAt=System.currentTimeMillis()}){ currentPrice=it }
+            val insight=d.optJSONObject("analysis")
+            if(outdated) Caption("Level crossed · Updating analysis")
+            else if(insight!=null)AtlasCard {
+                Text(a.symbol+" · "+days+"D analysis",color=Mint,fontWeight=FontWeight.SemiBold)
+                insight.text("text").takeIf{it.isNotBlank()}?.let { Text(it,fontSize=15.sp,lineHeight=21.sp) }
+                if(insight.text("asOf").isNotBlank())Caption("Chart · "+insight.text("asOf"))
+            }
+            if(a.type!="rwa")Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                listOf("perps" to "Funding & OI","whales" to "Whales","pulse" to "Risk","money" to "Holders","heat" to "Liquidations","research" to "Research").forEach{(tab,label)->
+                    AssistChip(onClick={app.analysis(a,tab)},label={Text(label)})
+                }
+            }
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 if((a.type=="coin" && a.id in setOf("solana","usd-coin")) || (a.network=="solana" && a.address.isNotBlank()))Button({app.go("swap",a)},modifier=Modifier.weight(1f)){Text("Swap")}
                 OutlinedButton({app.go("call",a)},modifier=Modifier.weight(1f)){Text("New call")}
             }
             if(a.type=="rwa") Action("Compare issuers"){app.go("rwa",a)}
-            else Action("Market intelligence"){app.go("intelligence",a)}
+            if(a.type!="token")androidx.compose.foundation.text.selection.SelectionContainer { Caption(identity) }
             val metrics=listOf("Market cap" to "cap","24h volume" to "volume","24h high" to "high","24h low" to "low","FDV" to "fdv","All-time high" to "ath","Liquidity" to "liquidity","Open interest" to "oi")
                 .filter{d.optDouble(it.second).isFinite()}
             if(metrics.isNotEmpty())AtlasCard{
@@ -157,9 +262,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
                 }
                 if(d.has("updated")&&!d.isNull("updated"))Caption(d.optString("updated").replace("T"," ").take(19)+" UTC")
             }
-            if(a.address.isNotBlank())AtlasCard{
-                Caption(a.network.uppercase()+" · Contract")
-                androidx.compose.foundation.text.selection.SelectionContainer {Text(a.address,fontSize=13.sp)}
+            if(a.type=="token" && a.address.isNotBlank())AtlasCard{
+                Caption(a.network.uppercase()+" · Market details")
                 listOf("Pool" to "pool","GT score" to "score","Holders" to "holders","Developer share (%)" to "developer","Mint authority" to "mint","Freeze authority" to "freeze").forEach{(label,k)->
                     if(!d.isNull(k))Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Caption(label);Text(d.getString(k),fontSize=14.sp)}
                 }

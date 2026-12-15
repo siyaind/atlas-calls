@@ -23,7 +23,7 @@ import java.text.DateFormat
 import java.util.Date
 
 private const val oneDayMs = 86400000L
-private val periods = listOf("Limit","Daily","Weekly","30 days")
+private val periods = listOf("Target","Daily","Weekly","30 days")
 private val days = listOf(0L,1L,7L,30L)
 
 @Composable
@@ -44,7 +44,7 @@ private fun DecimalField(label:String,value:String,enabled:Boolean,onChange:(Str
 
 @Composable
 internal fun SwapOrders(app:Atlas, pay:String, receive:String, amount:String, bps:Int,
-    label:(String)->String, select:(JSONObject)->Unit) {
+    label:(String)->String, focus:String, clear:()->Unit, select:(JSONObject)->Unit) {
     val context=app.activity
     val scope=rememberCoroutineScope()
     val uri=LocalUriHandler.current
@@ -60,7 +60,9 @@ internal fun SwapOrders(app:Atlas, pay:String, receive:String, amount:String, bp
         error=""
         scope.launch {
             try {
-                orders=app.api("/orders",body).getJSONArray("plans").objects()
+                val response=app.api("/orders",body)
+                orders=response.getJSONArray("plans").objects()
+                if(response.optBoolean("partial"))error="Some transaction statuses could not be refreshed"
                 if(body!=null && !body.has("remove")){
                     target=""
                     scheduleAtlasChecks(context)
@@ -68,38 +70,47 @@ internal fun SwapOrders(app:Atlas, pay:String, receive:String, amount:String, bp
                         permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){error=e.message?:"Order unavailable"}
+            catch(e:Exception){error=e.message?:"Reminder unavailable"}
             finally{busy=false}
         }
     }
-    LaunchedEffect(Unit){refresh()}
-    SwapChips(periods,mode,!busy){mode=it}
-    if(mode==0)DecimalField("Minimum receive · "+label(receive),target,!busy){target=it}
-    Caption("Wallet approval required for each swap")
-    Action("Save "+periods[mode].lowercase()+" order",
-        !busy&&amount.isNotBlank()&&pay!=receive&&receive.isNotBlank()&&pay.isNotBlank()&&(mode!=0||target.isNotBlank())) {
-        refresh(JSONObject().put("inputMint",pay).put("outputMint",receive)
-            .put("amount",if(amount.startsWith("."))"0"+amount else amount)
-            .put("target",if(target.startsWith("."))"0"+target else target)
-            .put("slippageBps",bps).put("cadence",days[mode]*oneDayMs))
+    LaunchedEffect(focus){refresh()}
+    if(focus.isNotBlank()) TextButton({clear()}){Text("All reminders")}
+    else {
+        SwapChips(periods,mode,!busy){mode=it}
+        if(mode==0)DecimalField("Minimum receive · "+label(receive),target,!busy){target=it}
+        Caption("Reminder only · Each swap requires wallet approval")
+        Action("Save "+periods[mode].lowercase()+" reminder",
+            !busy&&amount.isNotBlank()&&pay!=receive&&receive.isNotBlank()&&pay.isNotBlank()&&(mode!=0||target.isNotBlank())) {
+            refresh(JSONObject().put("inputMint",pay).put("outputMint",receive)
+                .put("amount",if(amount.startsWith("."))"0"+amount else amount)
+                .put("target",if(target.startsWith("."))"0"+target else target)
+                .put("slippageBps",bps).put("cadence",days[mode]*oneDayMs))
+        }
     }
     if(error.isNotEmpty())Text(error,color=Coral)
     if(busy)Loading()
-    if(orders.isNotEmpty())Heading("Saved orders")
-    orders.forEach { x ->
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.weight(1f)){Heading(if(focus.isEmpty())"Saved reminders" else "Swap reminder")}
+        TextButton({refresh()},enabled=!busy){Text("Refresh")}
+    }
+    val visible=orders.filter{focus.isBlank()||it.optString("id")==focus}
+    if(!busy&&visible.isEmpty()&&error.isBlank())Caption(if(focus.isBlank())"No reminders yet" else "Reminder no longer available")
+    visible.forEach { x ->
         val state=x.getString("status")
         val output=label(x.getString("outputMint"))
         val cadence=x.getLong("cadence")
         AtlasCard {
             Heading(x.getString("amount")+" "+label(x.getString("inputMint"))+" → "+output)
+            Caption("Solana · " + shortMint(x.getString("inputMint")) + " → " + shortMint(x.getString("outputMint")))
             if(cadence>0){
                 Caption(periods[days.indexOf(cadence/oneDayMs)]+" · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(x.getLong("due"))))
             }else Caption("Minimum "+x.getString("target")+" "+output)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Caption(if(state=="Active"&&x.optInt("triggered")==1)"Ready for review" else state)
                 Spacer(Modifier.weight(1f))
-                if(state=="Active")TextButton(enabled=!busy,onClick={select(x)}){Text("Review")}
-                if(state!="Pending")TextButton(enabled=!busy,onClick={refresh(JSONObject().put("remove",x.getString("id")))}){Text("Remove",color=Coral)}
+                if(state=="Active")TextButton(enabled=!busy && x.getLong("due")<=System.currentTimeMillis(),onClick={select(x)}){Text("Review")}
+                if(state !in setOf("Pending","Submitted","Uncertain"))TextButton(enabled=!busy,onClick={refresh(JSONObject().put("remove",x.getString("id")))}){Text("Remove",color=Coral)}
             }
             if(!x.isNull("signature"))TextButton({uri.openUri("https://explorer.solana.com/tx/"+x.getString("signature"))}){Text("Transaction ↗")}
         }
@@ -126,7 +137,7 @@ internal fun BridgeScreen(app:Atlas) {
         DecimalField("Amount",amount,!busy){amount=it}
         Caption("Destination")
         SwapChips(chains,destination,!busy){destination=it}
-        Caption("LI.FI · Quotes only · 0.5% slippage")
+        Caption("LI.FI · Quotes only · 0.5% slippage · 0.10% Atlas fee included")
     }
     Action(if(busy)"Comparing…" else "Compare bridges",!busy&&amount.isNotBlank()){
         busy=true

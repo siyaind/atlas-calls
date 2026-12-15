@@ -1,0 +1,49 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Calls · Markets</title><link rel="icon" href="/icon.svg">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1213;color:#eff8f6;font:15px system-ui,sans-serif}main{max-width:1110px;margin:auto;padding:0 5vw 45px}header,nav,.row,footer{display:flex;align-items:center;gap:12px}header{height:94px;justify-content:space-between;border-bottom:1px solid #233031}h1{display:flex;align-items:center;gap:10px;font-size:22px;letter-spacing:-.7px}a{color:#82ecc7;text-decoration:none}button,input,.btn,select{color:inherit;background:#182526;border:1px solid #293537;border-radius:14px;font:inherit;padding:12px 16px}button,.btn{cursor:pointer;font-weight:600}button:hover,.btn:hover{filter:brightness(1.14)}.btn,.active{background:#80efc8;color:#08201a;border:none}small,.dim,footer{color:#9badac;font-size:13px}section{display:grid;grid-template-columns:1.6fr 1fr;gap:24px;margin:36px 0}article,aside{min-width:0;padding:25px;border-radius:23px;background:#152122}article{background:linear-gradient(125deg,#173831,#101b1d)}h2{font-size:clamp(30px,4vw,46px);margin:9px 0;letter-spacing:-1.5px}h3{font-size:21px;margin:0 0 16px}svg{width:100%;height:146px;margin:20px 0 10px}aside input,aside button,aside a{width:100%;display:block;text-align:center}aside input{text-align:left;font-size:25px;margin:14px 0}aside div{margin:10px 0}#result{line-height:1.6;min-height:69px}nav{flex-wrap:wrap}nav input{flex:1;min-width:150px}.row{width:100%;background:none;text-align:left;border:0;border-radius:0;border-bottom:1px solid #203033;padding:16px 4px;font-weight:500}.row:hover{background:#152324}.row span:nth-child(2){flex:1;overflow:hidden;text-overflow:ellipsis}.row span:last-child{min-width:85px;text-align:right}.row img,.coin{width:36px;height:36px;border-radius:50%}.coin{display:grid;place-items:center;background:#203836;color:#83f4c8}footer{margin-top:30px;justify-content:space-between;flex-wrap:wrap}.up{color:#82efca}.down{color:#ff9085}#rows{margin-top:14px}#details{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}#details b{display:block;margin-top:4px;font-size:17px}#trade{margin-top:12px}#reverse{width:auto;padding:6px 12px;margin-left:auto}p{line-height:1.55} @media(max-width:720px){section{grid-template-columns:1fr;margin:22px 0;gap:16px}article,aside{padding:19px}header{height:80px}h1{font-size:18px}.btn,nav button{font-size:13px;padding:12px}.row{gap:8px;font-size:14px}.row span:last-child{min-width:64px}nav input{flex-basis:100%}svg{height:114px}}
+.coin{position:relative;flex:none;overflow:hidden;font-size:13px;font-weight:600}
+.coin img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:50%;opacity:0}
+.coin img.loaded{opacity:1}
+#asset-title{display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}
+#identity{display:block;overflow-wrap:anywhere;margin-top:6px}
+#identity:empty{display:none}
+[hidden]{display:none!important}
+#asset-title .dim{flex:1;color:#e4f4ef;font-weight:600;font-size:16px}
+#watch,#paste{padding:8px 13px;font-size:14px}
+#watch[aria-pressed=true]{color:#80efc8;border-color:#47836e}
+#summary{font-size:14px;line-height:1.5;margin:16px 0 6px;border-top:1px solid #31514b;padding-top:14px}
+#summary:empty{display:none}
+#info button{margin-top:9px;overflow-wrap:anywhere;text-align:left}
+#info small{display:block;font-weight:400;margin:5px 0}
+#info p,#identity,#route-id{overflow-wrap:anywhere}
+#info p{font-size:14px;color:#bbcccb}
+#tools, #scan-box div{display:flex;gap:9px;align-items:center}
+#tools{margin:18px 0}
+#tools button{font-size:14px;padding:9px 12px}
+#scan-box textarea{width:100%;border:1px solid #426658;border-radius:14px;padding:14px;color:inherit;background:#121f20;resize:vertical;font:inherit;margin-bottom:10px}
+#scan-box{margin:10px 0 20px}
+#more{display:block;margin:20px auto}
+#route-id{display:block;font-size:11px}
+#result{overflow-wrap:anywhere}
+.coin{flex-shrink:0}
+@media(max-width:420px){header h1{font-size:16px;gap:7px}header img{width:31px}main{padding-inline:4vw}#tools button{padding:9px;font-size:13px}nav button{font-size:13px}#watch{padding:8px}}
+#result{margin:14px 0;overflow-wrap:anywhere;line-height:1.5;font-size:14px}
+#result .route{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;padding:10px 0;border-bottom:1px solid #293633}
+#result .route b{font-variant-numeric:tabular-nums;color:#e4f4ef}
+#result .route:first-child{background:#132c25;border:1px solid #295346;border-radius:12px;padding:12px}
+#result .route:first-child b,#result .route:first-child span{color:#82efca}
+#result .route small{width:100%;margin:0}
+#result .charge{padding-top:12px}
+</style></head><body><main>
+<header><a href="/" aria-label="Atlas Calls home" style="color:inherit"><h1><img src="/icon.svg" width="40" alt="">Atlas Calls</h1></a><a class="btn" id="install" href="/Atlas-Calls.apk?v=1.7.0" download="Atlas-Calls-1.7.0.apk">Download Android ↓</a></header>
+<section><article><div id="asset-title"><span class="coin" id="selected-icon" aria-hidden="true"></span><div class="dim" id="label">Solana · SOL</div><button id="watch" aria-pressed="false">☆ Save</button></div><small id="identity"></small><h2 id="spot">—</h2><span id="delta"></span><svg id="plot" viewBox="0 0 500 146" preserveAspectRatio="none" role="img" aria-label="One day price chart"></svg><div id="details"></div><p id="summary"></p><small id="stamp"></small></article>
+<aside><div id="info" hidden></div><div id="swap"><div style="display:flex;align-items:center"><h3>Smart Swap</h3><button id="reverse" aria-label="Reverse pair">⇅</button></div><small id="pair">SOL → USDC</small><small id="route-id"></small><input id="amount" type="number" min="0" value="0.1" step="any" aria-label="Pay amount"><button id="compare">Compare routes</button><div id="result" class="dim">Atlas preview · 0.10% fee · 0.5% slippage</div><a class="btn" id="trade" target="_blank" rel="noopener noreferrer" href="https://jup.ag/swap/SOL-USDC">Trade on Jupiter ↗</a><small>External trade · Jupiter requotes before signing</small></div></aside></section>
+<div id="tools"><button id="paste">Scan text</button><button id="saved">☆ Watchlist</button><small id="state" aria-live="polite"></small></div>
+<div id="scan-box" hidden><textarea id="passage" rows="3" maxlength="12000" placeholder="Public text, tickers or contract addresses" aria-label="Text for market scan"></textarea><div><button id="scan" class="btn">Scan</button><button id="cancel">Cancel</button></div></div>
+<nav><button class="active" id="coins">Crypto</button><button id="assets">Real-world assets</button><input type="search" id="search" placeholder="Search tokens, tickers or contracts" aria-label="Search assets"></nav>
+<p id="brief" hidden></p>
+<div id="rows" aria-live="polite">Loading markets…</div><button id="more" hidden>More results</button>
+<footer><a href="https://www.coingecko.com/en/api">Data by CoinGecko API</a><a href="/apk.sha256">APK checksum</a><a href="https://github.com/siyaind/atlas-calls">Source ↗</a></footer>
+</main><script src="/app.js?v=5"></script></body></html>

@@ -1,0 +1,7 @@
+.env*
+*.log
+**/*.idsig
+node_modules
+.vercel
+*.ps1
+public/.well-known/assetlinks.json

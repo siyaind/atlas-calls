@@ -28,7 +28,10 @@ try {
         & $node backend/install-model.mjs
         if ($LASTEXITCODE -ne 0) { Write-Warning "Local model unavailable. Using keyword matching." }
     }
-    if (!(Test-Path backend/swap-lib/node_modules/@solana/web3.js/package.json) -or
+    if (!(Test-Path backend/swap-lib/node_modules/@orca-so/whirlpools-sdk/package.json) -or
+        !(Test-Path backend/swap-lib/node_modules/@orca-so/common-sdk/package.json) -or
+        !(Test-Path backend/swap-lib/node_modules/@coral-xyz/anchor/package.json) -or
+        !(Test-Path backend/swap-lib/node_modules/@solana/web3.js/package.json) -or
         !(Test-Path backend/swap-lib/node_modules/@solana/spl-token/package.json)) {
         & npm.cmd ci --ignore-scripts --prefix backend/swap-lib
         if ($LASTEXITCODE -ne 0) { throw 'Swap dependency installation failed' }

@@ -38,7 +38,7 @@ private fun Stat(label: String, value: String) {
 @Composable
 private fun MyRecord(data: JSONObject) {
     AtlasCard {
-        Caption("Personal record  ·  1h")
+        Caption("Personal record  ·  All durations")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Stat("Accuracy", data.scoreLabel())
             Stat("Correct", "${data.getInt("wins")} / ${data.getInt("scored")}")
@@ -71,11 +71,11 @@ internal fun SignedRecord(call: JSONObject) {
             }
             Text(result, color = when(result) {"Correct" -> Mint; "Miss" -> Coral; else -> Muted})
         }
-        Text(call.getString("decision").uppercase() + "   " + call.getString("symbol"), color = Ink, fontWeight = FontWeight.Bold)
+        Text(call.getString("symbol") + " · " + forecastLabel(call.getString("decision"), call.getString("benchmark")), color = Ink, fontWeight = FontWeight.Bold)
         val whenMade = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
             .format(Date(call.getLong("createdAt")))
         val edge = call.optDouble("edgePct")
-        Caption(whenMade + "   ·   1h vs " + call.getString("benchmark") +
+        Caption(whenMade + "   ·   " + call.optInt("hours",1) + "h vs " + call.getString("benchmark") +
             if (edge.isFinite()) String.format(Locale.US,"   ·   %+.2f pp",edge) else "")
         Caption(call.getString("market"))
         if (expanded) {
@@ -220,7 +220,7 @@ private fun PrivateCircles(app: Atlas) {
                             Text(if(address==account) "You" else address.shortWallet(),color = Ink)
                             Text(member.scoreLabel(),color=Mint,fontWeight=FontWeight.Bold)
                         }
-                        Caption("${member.getInt("wins")}/${member.getInt("scored")} correct  ·  ${member.getInt("pending")} pending  ·  ${member.getInt("count")} shared")
+                        Caption("All calls · ${member.getInt("wins")}/${member.getInt("scored")} correct  ·  ${member.getInt("pending")} pending  ·  ${member.getInt("count")} shared")
                     }
                 }
                 val calls = group.getJSONArray("calls").objects()

@@ -13,15 +13,19 @@ import com.solanamobile.seekerconnect.SeekerConnectConfig
 import com.solanamobile.seekerconnect.android.MwaSeekerLink
 import com.solanamobile.seekerconnect.compose.SeekerConnectDialogState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONObject
 
 /** In-memory wallet authorization and server session. A cold start requires a new signature. */
 class Wallet(private val activity: ComponentActivity) {
+    private val androidWallet=AndroidWallet(activity)
+    private var useAndroid=false
+    internal var chooser by mutableStateOf<CompletableDeferred<Boolean?>?>(null)
+        private set
     val dialogs = SeekerConnectDialogState()
     private val client = SeekerConnect(
         SeekerConnectConfig(
-            // Local development identity. Production needs a domain and matching Digital Asset Links.
-            identity = DappIdentity("Atlas Calls", "https://atlas-calls.localhost", "favicon.ico"),
+            identity = DappIdentity("Atlas Calls", "https://atlascalls.xyz", "favicon.ico"),
             chain = "solana:mainnet"
         ),
         MwaSeekerLink(activity.application),
@@ -50,7 +54,8 @@ class Wallet(private val activity: ComponentActivity) {
             "Unexpected signing request"
         }
         val bytes = message.encodeToByteArray()
-        val result = client.signMessages(activity, listOf(pubkey), listOf(bytes)).single()
+        val result = if(useAndroid)androidWallet.message(pubkey,bytes)
+            else client.signMessages(activity, listOf(pubkey), listOf(bytes)).single()
         // MWA can return the signed payload (message followed by one Ed25519 signature)
         // or just the signature. Do not accept a wallet-rewritten challenge.
         check(result.size == 64 || (result.size == bytes.size + 64 &&
@@ -61,20 +66,28 @@ class Wallet(private val activity: ComponentActivity) {
 
     suspend fun connect() = exclusive {
         val active = generation
-        val pubkey = client.connect(activity).accounts.first().address
-        val challenge = request("/auth/challenge", JSONObject().put("wallet", pubkey))
-        check(active == generation) { "Wallet disconnected" }
-        val signed = signChallenge(pubkey, challenge, "Sign in on this device")
-        val result = request("/auth/verify", signed)
-        check(active == generation && result.getString("wallet") == pubkey) { "Wallet changed" }
-        session = result.getString("token")
-        address = pubkey
+        val choice=CompletableDeferred<Boolean?>()
+        chooser=choice
+        val selected=try{choice.await()}finally{chooser=null}
+        if(selected==null)return@exclusive
+        useAndroid=selected
+        activity.withWalletHandoff(useAndroid) {
+            val pubkey=if(useAndroid)androidWallet.connect() else client.connect(activity).accounts.first().address
+            val challenge = request("/auth/challenge", JSONObject().put("wallet", pubkey))
+            check(active == generation) { "Wallet disconnected" }
+            val signed = signChallenge(pubkey, challenge, "Sign in on this device")
+            val result = request("/auth/verify", signed)
+            check(active == generation && result.getString("wallet") == pubkey) { "Wallet changed" }
+            clearPortfolioCache(activity)
+            session = result.getString("token")
+            address = pubkey
+        }
     }
 
     suspend fun signCall(challenge: JSONObject): JSONObject = exclusive {
         check(address.isNotBlank() && session.isNotBlank()) { "Wallet disconnected" }
         val active = generation
-        val signed = signChallenge(address, challenge, "Paper decision")
+        val signed = activity.withWalletHandoff(useAndroid){signChallenge(address, challenge, "Paper decision")}
         check(active == generation) { "Wallet disconnected" }
         signed
     }
@@ -87,7 +100,8 @@ class Wallet(private val activity: ComponentActivity) {
         val signatures = tx.first().toInt()
         val messageStart = 1 + signatures * 64
         require(signatures in 1..127 && messageStart < tx.size) { "Invalid transaction" }
-        val signed = client.signTransactions(activity, listOf(tx)).single()
+        val signed = if(useAndroid)activity.withWalletHandoff(true){androidWallet.transaction(address,tx)}
+            else client.signTransactions(activity, listOf(tx)).single()
         check(active == generation && signed.size == tx.size && signed.first() == tx.first() &&
             signed.copyOfRange(messageStart, signed.size).contentEquals(tx.copyOfRange(messageStart, tx.size))) {
             "Transaction changed during signing"
@@ -95,13 +109,17 @@ class Wallet(private val activity: ComponentActivity) {
         Base64.encodeToString(signed, Base64.NO_WRAP)
     }
 
+    fun expire(){clearPortfolioCache(activity);generation++;address="";session=""}
     fun disconnect() {
+        clearPortfolioCache(activity)
         generation++
+        chooser?.complete(null)
+        val wasAndroid=useAndroid
         val previous = session
         address = ""
         session = ""
         activity.lifecycleScope.launch {
-            runCatching { client.disconnect() }
+            runCatching { if(wasAndroid)activity.withWalletHandoff(true){androidWallet.disconnect()} else client.disconnect() }
             if (previous.isNotBlank()) runCatching { request("/auth/logout", JSONObject(), previous) }
         }
     }

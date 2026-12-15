@@ -33,7 +33,8 @@ test('the worker isolates devices, preserves events and tolerates one down feed'
  const events=await notices({device:'a',db},[{checkWhales:async()=>[{title:'Trade',body:'BTC'}]},{checkPremiums:async()=>{throw Error()}}])
  assert.equal(events.events.length,1)
  assert.deepEqual((await notices({device:'b',db},[])).events,[])
- assert.deepEqual(await notices({device:'a',db},[]),events)
+ assert.deepEqual(events.missing,['rwa'])
+ assert.deepEqual(await notices({device:'a',db},[]),{...events,missing:[]})
 })
 test('ticks must match the selected identifier and a positive quoted USD price',()=>{
  const asset={type:'coin',id:'bitcoin'}

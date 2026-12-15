@@ -1,5 +1,7 @@
 import {planFor,claim,complete} from './swap-plans.mjs'
 import {learn} from './route-model.mjs'
+import {orcaQuote,orcaInstructions,orcaProgram} from './orca.mjs'
+import {imageOf} from './images.mjs'
 export {init} from './route-model.mjs'
 // Only the backend calls the public routers. A user's signature is always required.
 import { createRequire } from 'node:module'
@@ -89,17 +91,26 @@ export function normalize(provider, raw, params) {
   assert(impact === null || Number.isFinite(impact))
   return { provider, output, floor, hops, impact, raw }
 }
-async function quotes(params, wallet) {
+async function quotes(params, wallet, directConnection) {
   // /order has a 50 bps referral minimum. /build allows a single custom 10 bps
   // transfer alongside the swap. Raydium can share some of the same liquidity.
   const headers = process.env.JUPITER_API_KEY ? {'x-api-key':process.env.JUPITER_API_KEY} : {}
-  const results = await Promise.allSettled([
+  const providers=[
     fetchJson(JUP+'?'+new URLSearchParams({...params, taker:wallet || quotePayer, maxAccounts:48}), {headers})
       .then(q=>normalize('Jupiter', q, params)),
     fetchJson(RAY+'/compute/swap-base-in?'+new URLSearchParams({...params, txVersion:'V0'}))
       .then(q=>normalize('Raydium', q, params))
-  ])
-  return results.filter(r=>r.status === 'fulfilled').map(r=>r.value)
+  ]
+  if(directConnection)providers.push(boundedOrca(directConnection,params))
+  const results=await Promise.allSettled(providers)
+  return results.filter(r=>r.status === 'fulfilled'&&r.value).map(r=>r.value)
+}
+async function boundedOrca(connection,params){
+  let timer
+  try{
+    return await Promise.race([orcaQuote(connection,params),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve(null),3500)})])
+  }finally{clearTimeout(timer)}
 }
 export const pair=(a,b)=>{const c=rpc();return Promise.all([mintInfo(c,a),mintInfo(c,b)])}
 function outputFee(a,b){return ![SOL,USDC].includes(a)&&[SOL,USDC].includes(b)}
@@ -119,6 +130,7 @@ export async function marketFloor(plan){
  const output=outputFee(inputMint,outputMint)
  const s=size(amount,a.decimals)
  const routes=await quotes({inputMint,outputMint,slippageBps,amount:String(output?s.input:s.routed)})
+ if(!routes.length)throw new Error('No fresh quotes')
  return routes.some(r=>net(r,output,s.fee)?.floor>=units(target,b.decimals))
 }
 
@@ -149,6 +161,7 @@ function ix(o) {
     keys:o.accounts.map(a=>({...a, pubkey:key(a.pubkey)}))})
 }
 async function routeInstructions(route, c) {
+  if(route.provider==='Orca')return orcaInstructions(route,c)
   const {wallet, connection, from, to} = c
   let instructions, lookupKeys
   if (route.provider === 'Jupiter') {
@@ -187,7 +200,9 @@ function validateInstructions(route, c, instructions) {
   for (const i of instructions) {
     const id = String(i.programId), keys = i.keys.map(k=>k.pubkey)
     assert(i.keys.every(k=>!k.isSigner || k.pubkey.equals(c.wallet)))
-    if (route.provider === 'Jupiter' ? id === jupiterProgram : raydiumPrograms.has(id)) {
+    if (route.provider === 'Jupiter' ? id === jupiterProgram :
+        route.provider === 'Orca' ? id===orcaProgram() :
+        route.provider === 'Raydium' && raydiumPrograms.has(id)) {
       swaps++
     } else if (i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)) {
       assert(keys[0].equals(c.wallet) && keys[2].equals(c.wallet) &&
@@ -305,6 +320,90 @@ function enabled() {
   return process.env.ATLAS_ENABLE_SWAPS === 'true' &&
     validAddress(process.env.ATLAS_FEE_WALLET) && !!process.env.SOLANA_RPC_URL
 }
+
+// Only public transaction IDs are needed to reconcile local receipts. Unknown
+// signatures are never treated as failed transactions or sent again.
+function validSignature(id) {
+  if (typeof id!=='string' || !/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(id)) return false
+  const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+  let n=0n
+  for(const c of id)n=58n*n+BigInt(alphabet.indexOf(c))
+  return n>0n && id.match(/^1*/)[0].length+Math.ceil(n.toString(16).length/2)===64
+}
+
+export function receiptAmounts(tx,signature,outputMint) {
+  const meta=tx?.meta, transaction=tx?.transaction
+  if(!meta||transaction?.signatures?.[0]!==signature||!Number.isSafeInteger(meta.fee))return {}
+  const fees={networkSOL:format(meta.fee,9)}
+  if(meta.err!==null)return fees
+  if(outputMint===SOL){
+    const before=meta.preBalances?.[0],after=meta.postBalances?.[0]
+    if(!Number.isSafeInteger(before)||!Number.isSafeInteger(after))return fees
+    const received=BigInt(after)-BigInt(before)+BigInt(meta.fee)
+    return received>0n?{...fees,received:format(received,9),depositSOL:'0'}:fees
+  }
+  const message=transaction.message
+  const payer=String((message?.staticAccountKeys??message?.accountKeys)?.[0]??'')
+  if(!validAddress(payer)||!Array.isArray(meta.preTokenBalances)||!Array.isArray(meta.postTokenBalances))return fees
+  const owned=x=>x.owner===payer&&x.mint===outputMint
+  const matching=meta.postTokenBalances.filter(owned)
+  if(!matching.length)return fees
+  const decimals=matching[0].uiTokenAmount.decimals
+  const sum=rows=>rows.filter(owned).reduce((total,x)=>total+BigInt(x.uiTokenAmount.amount),0n)
+  const received=sum(meta.postTokenBalances)-sum(meta.preTokenBalances)
+  if(received<=0n||!Number.isInteger(decimals)||decimals>18||decimals<0)return fees
+  const details={...fees,received:format(received,decimals)}
+  let deposit=0n
+  for(const {accountIndex:i} of matching){
+    if(meta.preBalances?.[i]!==0)continue
+    if(!Number.isSafeInteger(meta.postBalances?.[i]))return details
+    deposit+=BigInt(meta.postBalances[i])
+  }
+  return {...details,depositSOL:format(deposit,9)}
+}
+
+export async function receiptStatus({body,fail},connection=rpc()) {
+  const {signatures,outputMints}=body
+  if(!Array.isArray(signatures)||!signatures.length||signatures.length>20||
+    !signatures.every(validSignature)||new Set(signatures).size!==signatures.length)fail(400,'Invalid transaction IDs')
+  if(outputMints!==undefined&&(!Array.isArray(outputMints)||outputMints.length!==signatures.length||
+    signatures.length>5||!outputMints.every(validAddress)))fail(400,'Invalid transaction mints')
+  const result=await connection.getSignatureStatuses(signatures,{searchTransactionHistory:true}).catch(()=>null)
+  if(result?.value?.length!==signatures.length)fail(503,'Transaction status unavailable')
+  return {receipts:await Promise.all(signatures.map(async(signature,i)=>{
+    const row=result.value[i]
+    const final=['confirmed','finalized'].includes(row?.confirmationStatus)
+    const receipt={signature,status:final?(row.err?'Failed':'Confirmed'):row?'Submitted':'Unknown'}
+    if(final&&outputMints)try{
+      const tx=await connection.getTransaction(signature,{commitment:'confirmed',maxSupportedTransactionVersion:0})
+      Object.assign(receipt,receiptAmounts(tx,signature,outputMints[i]))
+    }catch{/* A lagging metadata index cannot revoke the observed chain status. */}
+    return receipt
+  }))}
+}
+
+async function readiness({q,wallet,db,fail}) {
+  const {inputMint,outputMint}=q
+  if(!validAddress(inputMint)||!validAddress(outputMint)||inputMint===outputMint)fail(400,'Invalid Solana pair')
+  const feeOnOutput=outputFee(inputMint,outputMint)
+  const preview=reason=>({feeOnOutput,feeBps:atlasBps,adaptive:false,reason})
+  if(!enabled())return preview('Preview only · Execution disabled')
+  if(!wallet)return preview('Preview only · Wallet required for simulation')
+  if(wallet===process.env.ATLAS_FEE_WALLET)return preview('Preview only · Fee recipient cannot trade')
+  const connection=rpc()
+  try {
+    const [from,to]=await Promise.all([inputMint,outputMint].map(m=>mintInfo(connection,m)))
+    if(!from.program.equals(TOKEN_PROGRAM_ID)||!to.program.equals(TOKEN_PROGRAM_ID))return preview('Token-2022 · Preview only')
+    const issue=await feeAvailability(connection,feeOnOutput?to:from,key(process.env.ATLAS_FEE_WALLET),0n)
+    if(issue)return preview(issue.includes('inactive')?'SOL fee account inactive · Amount check required':issue)
+  }catch{return preview('Execution checks unavailable')}
+  const bucket=Math.floor(Date.now()/60000)
+  const trained=db.prepare('SELECT venue FROM route_samples WHERE pair=? AND at>=? AND at<? GROUP BY venue HAVING COUNT(*)>=5')
+    .all(inputMint+'/'+outputMint,bucket-7*1440,bucket)
+  // This is an eligibility hint. Exact-size neighbours and simulations must
+  // still qualify at quote time before any adaptive forecast can be used.
+  return {feeOnOutput,feeBps:atlasBps,adaptive:trained.length>=2,reason:''}
+}
 export function verifySigned(encoded, tx, wallet) {
   assert(typeof encoded === 'string' && encoded.length <= 1700)
   const signed = VersionedTransaction.deserialize(b64(encoded))
@@ -325,16 +424,19 @@ export async function feeAvailability(connection,from,recipient,fee) {
   }
   const address=ata(from,recipient)
   const state=await connection.getAccountInfo(address)
-  if (!state) return 'Preview only · input fee account missing'
+  if (!state) return from.mint === USDC ? 'Preview only · USDC fee account missing' : 'Preview only · token fee account missing'
   const token=unpackAccount(address,state,from.program)
   return token.owner.equals(recipient) && token.mint.equals(key(from.mint)) &&
-    token.isInitialized && !token.isFrozen ? '' : 'Input fee account unavailable'
+    token.isInitialized && !token.isFrozen ? '' : 'Preview only · token fee account unavailable'
 }
 
 async function getQuote(ctx) {
   const {body,wallet,actor,fail,db}=ctx
   const plan=body.plan?planFor(ctx,body.plan):null
   const {inputMint, outputMint, amount, slippageBps=50} = plan||body
+  if (plan && ['inputMint','outputMint','amount','slippageBps'].some(k=>Object.hasOwn(body,k) && body[k]!==plan[k])) {
+    fail(409,'Order changed. Review it again.')
+  }
   const privateRelay=body.privateRelay===true
   if (!validAddress(inputMint) || !validAddress(outputMint) || inputMint===outputMint ||
     !Number.isInteger(slippageBps) || slippageBps<1 || slippageBps>300) {
@@ -350,7 +452,8 @@ async function getQuote(ctx) {
   const currency=feeOnOutput?to:from
   if(feeOnOutput)order.routed=order.input
   const params = {inputMint,outputMint,amount:String(order.routed),slippageBps}
-  const [full,split]=await Promise.all([quotes(params,wallet),body.split===true?splitQuote(params,wallet).catch(()=>null):null])
+  const direct=from.program.equals(TOKEN_PROGRAM_ID)&&to.program.equals(TOKEN_PROGRAM_ID)?connection:null
+  const [full,split]=await Promise.all([quotes(params,wallet,direct),body.split===true?splitQuote(params,wallet).catch(()=>null):null])
   const candidates=[...full,split].filter(Boolean).map(r=>net(r,feeOnOutput,order.fee)).filter(Boolean)
   if(plan?.target){
     const minimum=units(plan.target,to.decimals)
@@ -358,7 +461,9 @@ async function getQuote(ctx) {
     if(!candidates.length)fail(409,'Minimum receive not met')
   }
   if (!candidates.length) fail(503,'No live routes available')
-  let reason = !enabled() ? 'Preview only' : !wallet ? 'Wallet required' :
+  let reason = !enabled() ? 'Preview only · Execution disabled' : !wallet ? 'Preview only · Wallet required for simulation' :
+    body.preview===true ? 'Preview only' :
+    wallet===process.env.ATLAS_FEE_WALLET ? 'Preview only · Fee recipient cannot trade' :
     !from.program.equals(TOKEN_PROGRAM_ID) || !to.program.equals(TOKEN_PROGRAM_ID) ?
       'Token-2022 · preview only' : ''
   const recipientAddress = process.env.ATLAS_FEE_WALLET
@@ -388,14 +493,18 @@ async function getQuote(ctx) {
     forecast:r.forecast?format(r.forecast,to.decimals):undefined,impact:r.impact,hops:r.hops,verified:!!r.ready
   }))
   const best = sorted[0]
-  const next = sorted.find((r,i)=>i>0 && !!r.ready === !!best.ready)
+  const next = sorted.slice(1).filter(r=>!!r.ready===!!best.ready).reduce((n,r)=>!n||r.output>n.output?r:n,null)
   const tradeoff=next && next.output>best.output ? format(next.output-best.output,to.decimals):undefined
   const edge = next && !tradeoff ? format(best.output-next.output,to.decimals) : null
-  const token = randomUUID()
+  const token = body.preview===true ? undefined : randomUUID()
   for (const [id,p] of pending) if (p.expires<=Date.now()) pending.delete(id)
   if (pending.size>=500) pending.delete(pending.keys().next().value)
-  pending.set(token, {plan,privateRelay,feeOnOutput,actor, wallet, expires, tx:best.ready?.tx, recipientAddress, routes, edge, tradeoff, slippageBps})
+  if(token){
+    pending.set(token, {plan,privateRelay,feeOnOutput,actor, wallet, expires, tx:best.ready?.tx, recipientAddress, routes, edge, tradeoff, slippageBps})
+  }
   return {
+    chain:'solana-mainnet',inputMint,outputMint,amount,planId:plan?.id||'',
+    feeMint:currency.mint,payer:best.ready?wallet:undefined,
     privateRelay,feeOnOutput,model,tradeoff,routes,edge,token,expires,reason,slippageBps,feeBps:atlasBps,
     fee:format(best.fee,currency.decimals),routed:format(order.routed,from.decimals),
     gasSOL:best.ready?.gas,rentSOL:best.ready?.rent,
@@ -414,6 +523,8 @@ export function base58(bytes){
 
 export async function handle(ctx) {
   const {path,method,actor,wallet,body,fail,cg,q,ai}=ctx
+  if(method==='GET' && path==='/swap/readiness')return readiness(ctx)
+  if(method==='POST' && path==='/swap/status')return receiptStatus(ctx)
   if (method==='GET' && path==='/swap/assets') {
     const term=String(q.q||'').trim()
     if(!term || term.length>64)fail(400,'Invalid token')
@@ -423,7 +534,7 @@ export async function handle(ctx) {
     const exact=validAddress(term)
     const items=list.filter(x=>validAddress(x.id)&&(!exact||term===x.id)&&!x.audit?.isSus)
         .sort((a,b)=>Number(!!b.isVerified)-Number(!!a.isVerified))
-        .slice(0,12).map(x=>({mint:x.id,symbol:String(x.symbol||'').replace(/[^a-zA-Z0-9$._-]/g,'').slice(0,12),name:String(x.name||'').slice(0,55),verified:x.isVerified===true}))
+        .slice(0,12).map(x=>({mint:x.id,symbol:String(x.symbol||'').replace(/[^a-zA-Z0-9$._-]/g,'').slice(0,12),name:String(x.name||'').slice(0,55),image:imageOf(x),verified:x.isVerified===true}))
     return {items}
   }
   if (method==='GET' && path==='/swap/mint') {
@@ -477,8 +588,7 @@ export async function handle(ctx) {
     for (let i=0;i<5;i++) {
       await new Promise(resolve=>setTimeout(resolve,750))
       const res=(await connection.getSignatureStatus(signature)).value
-      if (res?.err) { status='Failed'; break }
-      if (['confirmed','finalized'].includes(res?.confirmationStatus)) { status='Confirmed'; break }
+      if (['confirmed','finalized'].includes(res?.confirmationStatus)) { status=res.err?'Failed':'Confirmed'; break }
     }
   } catch { /* Submitted but not yet verified. Never auto-resubmit. */ }
   complete(ctx,p.plan,status,signature)

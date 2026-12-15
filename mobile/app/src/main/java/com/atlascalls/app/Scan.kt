@@ -30,19 +30,28 @@ import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-@Composable fun SearchScreen(app:Atlas){
-    var query by remember {mutableStateOf(app.query)}
-    var hits by remember{mutableStateOf<List<Asset>>(emptyList())}
+@Composable fun TokenSearch(app:Atlas){
+    val cache=app.discoveryState
+    var query by app::query
+    val restore=cache.searchKey==query.trim()&&cache.searchHits.isNotEmpty()
+    var hits by remember{mutableStateOf(if(restore)cache.searchHits else emptyList())}
     var status by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)}
     var offset by remember {mutableIntStateOf(0)}
-    var more by remember {mutableStateOf(false)}
-    LaunchedEffect(query,offset){
-        app.query=query
+    var more by remember {mutableStateOf(restore&&cache.searchMore)}
+    val scroll=remember(query){if(restore)cache.searchScroll else LazyListState().also{cache.searchScroll=it}}
+    var retry by remember{mutableIntStateOf(0)}
+    val question=looksLikeQuestion(query)
+    LaunchedEffect(query,offset,retry){
         val term=query.trim()
+        if(offset==0&&retry==0&&restore){
+            hits=cache.searchHits;more=cache.searchMore;busy=false;status=""
+            return@LaunchedEffect
+        }
+        cache.searchKey=""
         if(offset==0)hits=emptyList()
         status="";more=false
-        if(term.isEmpty()){busy=false;return@LaunchedEffect}
+        if(term.isEmpty()||question){busy=false;return@LaunchedEffect}
         busy=true
         delay(380)
         try{
@@ -50,13 +59,14 @@ import kotlin.coroutines.resumeWithException
             ensureActive()
             more=result.optBoolean("more")
             hits=hits+result.getJSONArray("assets").objects().map{Asset.from(it)}
+            cache.searchKey=term;cache.searchHits=hits;cache.searchMore=more
             if(hits.isEmpty())status="No matches"
         }catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?:"Unavailable"}
         busy=false
     }
-    LazyColumn(Modifier.fillMaxSize().imePadding(),contentPadding=PaddingValues(18.dp,10.dp)){
+    LazyColumn(Modifier.fillMaxSize().imePadding(),state=scroll,contentPadding=PaddingValues(18.dp,10.dp)){
         item{
-            OutlinedTextField(query,{offset=0;query=it.take(155)},singleLine=true,placeholder={Text("Name, ticker or contract")},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),
+            OutlinedTextField(query,{offset=0;query=it.take(240)},maxLines=3,placeholder={Text("Ask or search tokens")},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),
                 trailingIcon={IconButton({app.scan()}){ScanGlyph()}})
             Spacer(Modifier.height(12.dp))
             if(query.isBlank())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -64,17 +74,29 @@ import kotlin.coroutines.resumeWithException
             }
 
         }
+        if(question)item { DiscoveryResults(app,JSONObject().put("mode","ask").put("query",query.trim())) }
+        if(publicAddress(query.trim())) item { TrackEntry(app,query.trim()) }
         items(hits){Found(app,it)}
         item {
-            if(busy) Loading() else if(status.isNotEmpty())Caption(status)
+            if(busy) Loading() else if(status.isNotEmpty()){
+                Caption(status)
+                if(status!="No matches")TextButton({retry++}){Text("Retry")}
+            }
             else if(more) TextButton({offset=hits.size},Modifier.fillMaxWidth()){Text("More results")}
         }
     }
 }
 
 @Composable private fun Found(app:Atlas,a:Asset){
-    val tag=when(a.type){"rwa"->"RWA";"token"->a.network;else->"Coin"}
-    val info=if(a.address.isNotEmpty())a.name+" · "+a.address.take(5)+"…"+a.address.takeLast(5) else a.name
+    val tag=when{
+        a.type=="rwa"->"RWA"
+        a.type=="token"->a.network
+        a.id in setOf("solana","bitcoin","ethereum") -> "Native"
+        a.name.contains("bridged",true)->"Bridged"
+        a.name.contains("wrapped",true)->"Wrapped"
+        else->"Coin"
+    }
+    val info=if(a.address.isNotEmpty())a.address.take(5)+"…"+a.address.takeLast(5)+" · "+a.name else listOf(a.name,a.id).filter{it.isNotBlank()}.distinctBy{it.lowercase()}.joinToString(" · ")
     AssetLine(a,detail=info,tail={Text(tag,color=Mint,fontSize=12.sp)}){app.go("asset",a)}
     HorizontalDivider(color=Line)
 }
@@ -116,59 +138,72 @@ private suspend fun readImage(image:InputImage):String {
         }
     }finally{reader.close()}
 }
+internal data class ScanResult(val source:String,val found:List<Asset>,val ambiguous:Set<String>,val status:String)
+
 @Composable fun ScanScreen(app:Atlas){
     val ctx=app.activity
     val target=remember {File(ctx.cacheDir,"captures/page.jpg").also{it.parentFile?.mkdirs()}}
     val cameraUri=remember{FileProvider.getUriForFile(ctx,"com.atlascalls.app.camera",target)}
     var counter by remember{mutableIntStateOf(0)}
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){saved->
-        if(saved){app.scanPdf=false;app.scanText="";app.scanUri=cameraUri;counter++}
+        if(saved){app.discoveryState.scan=null;app.scanPdf=false;app.scanText="";app.scanUri=cameraUri;counter++}
     }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
-        if(uri!=null){app.scanPdf=false;app.scanText="";app.scanUri=uri;counter++}
+        if(uri!=null){app.discoveryState.scan=null;app.scanPdf=false;app.scanText="";app.scanUri=uri;counter++}
     }
     var showText by remember { mutableStateOf(false) }
     var entered by remember { mutableStateOf("") }
-    var source by remember { mutableStateOf("") }
+    // Never restore upload permission. Back restores only the most recent
+    // completed result, in memory for this activity.
+    var approved by remember { mutableStateOf("") }
+    val cached=remember { app.discoveryState.scan }
+    var source by remember { mutableStateOf(cached?.source.orEmpty()) }
     var pdf by remember { mutableStateOf(false) }
-    var found by remember{mutableStateOf<List<Asset>>(emptyList())}
-    var state by remember{mutableStateOf("")}
+    var found by remember{mutableStateOf(cached?.found.orEmpty())}
+    var ambiguous by remember{mutableStateOf(cached?.ambiguous.orEmpty())}
+    var state by remember{mutableStateOf(cached?.status.orEmpty())}
     var busy by remember{mutableStateOf(false)}
-    LaunchedEffect(counter,app.scanUri,app.scanText,app.scanConfirmed,app.scanPdf){
-        if(app.scanUri==null && app.scanText.isBlank())return@LaunchedEffect
+    LaunchedEffect(counter,app.scanUri,app.scanText,app.scanPdf){
+        val input=approved
+        approved=""
+        if(app.scanUri==null && app.scanText.isBlank() && input.isBlank())return@LaunchedEffect
         busy=true;state="";found=emptyList();source=""
+        app.discoveryState.scan=null
+        ambiguous=emptySet()
         pdf=false
         try{
             val uri=app.scanUri
-            val input=app.scanText.trim()
-            val sharedLink=Regex("https://[^\\s]+").find(input)?.value
-            if(uri==null&&sharedLink!=null&&!app.scanConfirmed){
-                entered=sharedLink
-                showText=true
+            if(uri!=null||input.isBlank()){
+                entered=if(uri!=null){
+                    pdf=app.scanPdf||ctx.contentResolver.getType(uri)=="application/pdf"
+                    recognize(ctx,uri,pdf).take(12000)
+                }else app.scanText.trim().take(12000)
+                ensureActive()
+                if(entered.isBlank())state="No text detected" else showText=true
                 busy=false
                 return@LaunchedEffect
             }
             val text=when {
-                uri!=null -> {
-                    pdf=app.scanPdf||ctx.contentResolver.getType(uri)=="application/pdf"
-                    recognize(ctx,uri,pdf)
-                }
                 input.startsWith("https://") && !input.any{it.isWhitespace()} -> app.api("/article",JSONObject().put("url",input)).getString("text")
                 else -> input
             }.take(12000)
             source=text
             if(text.isBlank())state="No text detected" else {
-                val rows=app.api("/scan",JSONObject().put("text",text)).getJSONArray("assets")
+                val result=app.api("/scan",JSONObject().put("text",text))
+                val rows=result.getJSONArray("assets")
                 ensureActive()
+                val symbols=result.optJSONArray("ambiguousSymbols") ?: JSONArray()
+                ambiguous=(0 until symbols.length()).map{symbols.optString(it).uppercase()}.toSet()
                 found=rows.objects().map{Asset.from(it)}
-                state=if(found.isEmpty())"No assets found" else "Matches · "+found.size
+                state=if(found.isEmpty())"No assets found" else if(ambiguous.isNotEmpty())"Symbols & contracts · "+found.size else "Matches · "+found.size
             }
+            app.discoveryState.scan=ScanResult(source,found,ambiguous,state)
         }catch(e:CancellationException){throw e}catch(e:Exception){state=if(e is SecurityException)"Image access unavailable" else "Scan unavailable"}
         busy=false
     }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
         item{
-            Box(Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(Color(0xFF173C30),Panel))),contentAlignment=Alignment.Center){
+            Box(Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(Mint.copy(.12f),Panel))),contentAlignment=Alignment.Center){
                 val uri=app.scanUri
                 if(pdf) Heading("PDF")
                 else if(source.isNotBlank() && uri==null)Text(source.take(340),color=Ink,maxLines=5,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(18.dp))
@@ -180,19 +215,38 @@ private suspend fun readImage(image:InputImage):String {
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Button({runCatching{ camera.launch(cameraUri) }.onFailure{app.message("Camera unavailable")}},modifier=Modifier.weight(1f)){Text("Camera")}
                 OutlinedButton({picker.launch(arrayOf("image/*","application/pdf"))},modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Files")}
-                OutlinedButton({entered="";showText=true},modifier=Modifier.weight(1f)){Text("Link")}
+                OutlinedButton({entered="";showText=true},modifier=Modifier.weight(1f),enabled=!busy){Text("Paste")}
             }
             Spacer(Modifier.height(8.dp))
             if(busy)Loading()else if(state.isNotBlank())Heading(state)
         }
         if(source.isNotBlank()&&!busy)item { key(source){ ArticleBrief(app,source) } }
-        items(found){Found(app,it)}
+        items(found){asset->
+            if(asset.symbol in ambiguous && asset.address.isBlank()){
+                // A ticker alone does not establish the token or its logo.
+                AssetLine(asset.copy(image="",id=""),detail="Multiple assets",tail={
+                    Text("Compare ›",color=Mint,fontSize=12.sp)
+                }){app.search();app.query=asset.symbol}
+                HorizontalDivider(color=Line)
+            }else Found(app,asset)
+        }
     }
-    if(showText)AlertDialog(onDismissRequest={showText=false},title={Text("Link or text")},text={
-        OutlinedTextField(entered,{entered=it.take(12000)},modifier=Modifier.fillMaxWidth(),maxLines=6)
+    fun dismissReview(){
+        if(app.scanUri==cameraUri)target.delete()
+        app.scanUri=null;app.scanText="";entered="";showText=false
+    }
+    if(showText)AlertDialog(onDismissRequest={dismissReview()},title={Text("Review before sending")},text={
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            val link=entered.trim().startsWith("https://")&&!entered.trim().any{it.isWhitespace()}
+            Caption(if(link)"Atlas will open this link and scan the article." else "Only this text goes to Atlas. Remove private details first.")
+            OutlinedTextField(entered,{entered=it.take(12000)},modifier=Modifier.fillMaxWidth(),maxLines=8,label={Text("Link or text")})
+            Caption(entered.length.toString()+" / 12,000")
+        }
     },confirmButton={TextButton(enabled=entered.isNotBlank(),onClick={
-        app.scanConfirmed=true;app.scanUri=null;app.scanText=entered.trim();counter++;showText=false
-    }){Text("Scan")}},dismissButton={TextButton({showText=false}){Text("Cancel")}})
+        approved=entered.trim()
+        dismissReview()
+        counter++
+    }){Text("Send to Atlas")}},dismissButton={TextButton({dismissReview()}){Text("Cancel")}})
 }
 
 @Composable private fun ArticleBrief(app:Atlas, source:String){

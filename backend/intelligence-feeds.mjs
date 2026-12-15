@@ -77,7 +77,7 @@ export async function checkWhales(ctx) {
   if(!unseen.length)return
   const top=unseen.sort((a,b)=>b.volume-a.volume)[0]
   const size=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(top.volume)
-  notifications.push({title:symbol+' · '+(unseen.length>1?unseen.length+' large swaps':'Large swap'),
+  notifications.push({kind:'whale',asset:{network,address,type:'token',symbol,name:symbol},title:symbol+' · '+(unseen.length>1?unseen.length+' large swaps':'Large swap'),
     body:top.side+' · '+size+' · '+network+(top.wallet?' · '+top.wallet.slice(0,6)+'…':'')})
  }))
  return notifications
@@ -177,6 +177,17 @@ function personal(ctx,a){
  }
  return out
 }
+export async function widgetNews(ctx,a){
+ if(a.type!=='coin')ctx.fail(400,'Select a listed coin')
+ const news=await ctx.cg('/news',{coin_id:a.id,type:'news',per_page:8},300)
+ const articles=Array.isArray(news)?news:news?.data
+ if(!Array.isArray(articles))ctx.fail(503,'Headlines unavailable')
+ const quotes=await optional(ctx.cg('/simple/price',{ids:a.id,vs_currencies:'usd',include_24hr_change:true},120))
+ return {change:num(quotes?.[a.id]?.usd_24h_change),headlines:articles
+   .filter(x=>x.title && x.type!=='guide' && /^https:\/\//i.test(x.url) && Date.parse(x.posted_at)>0)
+   .map(x=>({title:x.title,source:x.source_name,url:x.url,date:x.posted_at}))}
+}
+
 export async function pulse(ctx,a,d){
  const [global,coin,chart,news]=await Promise.all([
   optional(ctx.cg('/global',{},120)),
@@ -185,7 +196,7 @@ export async function pulse(ctx,a,d){
     optional(ctx.cg('/onchain/networks/'+a.network+'/tokens/'+a.address+'/pools',{},90)),
   a.type==='coin'?optional(ctx.cg('/coins/'+a.id+'/market_chart',{vs_currency:'usd',days:7},90)):
    a.type==='rwa'?optional(ctx.cg('/rwas/'+a.id+'/market_chart',{days:7},180)):null,
-  a.type==='coin'?optional(ctx.cg('/news',{coin_id:a.id,per_page:3},600)):null
+  a.type==='coin'?optional(ctx.cg('/news',{coin_id:a.id,type:'news',per_page:3},600)):null
  ])
  const market=coin?.market_data||coin?.tokenized_market_data
  const top=coin?.data?.[0]?.attributes

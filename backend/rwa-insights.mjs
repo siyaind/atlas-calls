@@ -14,6 +14,12 @@ export function nominalGap(price,ref){
 export function currentRules({db,device},rwa){
  return db.prepare('SELECT token,threshold FROM rwa_rules WHERE device=? AND rwa=?').all(device,rwa)
 }
+function usableQuote(ref,item,now=Date.now()){
+ const at=Date.parse(item?.updated)
+ const fresh=t=>Number.isFinite(t)&&now-t<1200000&&t<=now+60000
+ return ref&&!ref.stale&&(ref.unit!=='share'||ref.session==='Regular session')&&
+   fresh(ref.at)&&fresh(at)&&Math.abs(at-ref.at)<=1200000&&Number.isFinite(item?.gap)
+}
 export async function setRule(ctx,compare){
  const {db,device,body,fail}=ctx
  const id=checked(body.id),token=body.token===''?'':checked(body.token)
@@ -25,8 +31,10 @@ export async function setRule(ctx,compare){
  const result=await compare({...ctx,q:{id},background:true})
  if(token&&!result.products.some(p=>p.asset.id===token))fail(400,'Issuer token unavailable')
  if(!result.ref)fail(422,'Reference unavailable')
+ if(!usableQuote(result.ref,token?result.products.find(p=>p.asset.id===token):result))
+   fail(422,'Gap alerts require recent prices during the reference market session')
  if(!currentRules(ctx,id).some(x=>x.token===token)&&db.prepare('SELECT COUNT(*) AS n FROM rwa_rules WHERE device=?').get(device).n>=12)fail(400,'12 active spread alerts')
- db.prepare('INSERT OR REPLACE INTO rwa_rules VALUES(?,?,?,?,0,?)').run(device,id,token,body.threshold,randomUUID())
+ db.prepare('INSERT INTO rwa_rules VALUES(?,?,?,?,0,?) ON CONFLICT(device,rwa,token) DO UPDATE SET threshold=excluded.threshold,inside=0,revision=excluded.revision WHERE threshold<>excluded.threshold').run(device,id,token,body.threshold,randomUUID())
  return {ok:true}
 }
 export async function check(ctx,compare){
@@ -36,18 +44,14 @@ export async function check(ctx,compare){
  await Promise.all([...new Set(rules.map(x=>x.rwa))].map(async id=>{
   const data=await optional(compare({...ctx,q:{id},background:true}))
   const ref=data?.ref
-  if(!ref||ref.stale||(ref.unit==='share'&&ref.session!=='Regular session'))return
-  const now=Date.now()
-  const fresh=t=>Number.isFinite(t)&&now-t<1200000&&t<=now+60000
-  if(!fresh(ref.at))return
+  if(ref?.unit==='share'&&ref.session!=='Regular session')return
   for(const rule of rules.filter(x=>x.rwa===id)){
-   const item=rule.token?data.products.find(p=>p.asset.id===rule.token):data
-   const at=Date.parse(item?.updated)
-   if(!Number.isFinite(item?.gap)||!fresh(at)||Math.abs(at-ref.at)>1200000)continue
+   const item=rule.token?data?.products?.find(p=>p.asset.id===rule.token):data
+   if(!usableQuote(ref,item)){events.partial=true;continue}
    const triggered=Math.abs(item.gap)>=rule.threshold
    if(triggered===!!rule.inside)continue
    const result=db.prepare('UPDATE rwa_rules SET inside=? WHERE device=? AND revision=? AND inside=?').run(+triggered,device,rule.revision,rule.inside)
-   if(result.changes&&triggered)events.push({title:item.asset.symbol+' · '+(item.gap>0?'Premium':'Discount'),body:item.gap.toFixed(2)+'% vs 1 '+data.asset.symbol+' '+ref.unit+' · '+ref.source})
+   if(result.changes&&triggered)events.push({kind:'rwa',asset:data.asset,title:item.asset.symbol+' · '+(item.gap>0?'Premium':'Discount'),body:item.gap.toFixed(2)+'% vs 1 '+data.asset.symbol+' '+ref.unit+' · '+ref.source})
   }
  }))
  return events

@@ -1,6 +1,10 @@
 import {semantic} from './semantic.mjs'
 import { checked, validId } from './data.mjs'
-import { initWhales, rules, setRule, tape, liquidations, pulse } from './intelligence-feeds.mjs'
+import { walletHoldings, EVM } from './everyday.mjs'
+import { validAddress } from './swap.mjs'
+import { fillImages } from './images.mjs'
+import { initWhales, rules, setRule, tape, liquidations, pulse, widgetNews } from './intelligence-feeds.mjs'
+import {upcomingUnlocks, walletSwaps} from './widget-data.mjs'
 export { checkWhales, hasWhaleRules } from './intelligence-feeds.mjs'
 
 export function init(db) {
@@ -28,7 +32,7 @@ function getAsset(ctx) {
   return {type:a.type,id:validId(a.id)?a.id:'',network:a.network,address:a.address}
 }
 
-async function derivatives(ctx,a) {
+export async function derivatives(ctx,a) {
   if (!a.id) return {contracts:[],status:'No listed derivatives for this token'}
   const rwa = a.type==='rwa', filter = {[rwa?'rwa_ids':'coin_ids']:a.id}
   const [under,rows] = await Promise.all([
@@ -47,7 +51,7 @@ async function derivatives(ctx,a) {
   const oi=n(group?.open_interest), funding=n(group?.funding_rate)
   const history=[]
   // Only persist the provider's aggregate. A varying subset of tickers can give spurious momentum.
-  if(oi!==null) {
+  if(oi!==null&&ctx.path!=='/discover'&&ctx.body?.widget!==true) {
     const bucket=Math.floor(Date.now()/300000)*300000
     const key=(rwa?'rwa:':'coin:')+a.id
     ctx.db.prepare('INSERT OR REPLACE INTO intel_oi VALUES (?,?,?,?)').run(key,bucket,oi,funding)
@@ -63,7 +67,7 @@ async function derivatives(ctx,a) {
     count:contracts.length,truncated:rows?.length===250,contracts,history}
 }
 
-async function contract(ctx, a) {
+export async function contract(ctx, a) {
   if(a.type==='rwa')return null
   if(a.id==='solana' && a.type==='coin')return {network:'solana',address:SOL}
   if(validId(a.address)&&validId(a.network))return a
@@ -103,6 +107,7 @@ function saved(ctx){
 function watch(ctx) {
   const {network,address,active}=ctx.body
   if(!validId(network)||!validId(address)||typeof active!=='boolean')ctx.fail(400,'Invalid wallet')
+  if(active&&((network==='solana'&&!validAddress(address))||(EVM.includes(network)&&!/^0x[0-9a-fA-F]{40}$/.test(address))))ctx.fail(400,'Invalid wallet address')
   if(active)ctx.db.prepare('INSERT OR REPLACE INTO intel_wallet VALUES (?,?,?,?)').run(ctx.device,network,address,Date.now())
   else ctx.db.prepare('DELETE FROM intel_wallet WHERE device=? AND network=? AND address=?').run(ctx.device,network,address)
   return {wallets:saved(ctx)}
@@ -110,14 +115,28 @@ function watch(ctx) {
 async function wallet(ctx){
   const {address,network}=ctx.body
   if(!saved(ctx).some(x=>x.address===address&&x.network===network))ctx.fail(404,'Wallet unavailable')
-  const [p,t]=await Promise.all([
+  const tradeRequest=()=>ctx.cg('/onchain/networks/'+network+'/wallets/'+address+'/trades',{per_page:10},120)
+  if(ctx.body.widget===true){
+    // Read only the followed address's swaps. Background refresh never needs balances or P&L.
+    const result=await tradeRequest()
+    if(!Array.isArray(result?.data))ctx.fail(503,'Swap history unavailable')
+    return {tradesAvailable:true,trades:await walletSwaps(ctx,network,[],result.data)}
+  }
+  const [p,t,{positions,warning}]=await Promise.all([
     optional(ctx.cg('/onchain/wallets/'+address+'/pnl',{networks:network,per_page:10},120)),
-    optional(ctx.cg('/onchain/networks/'+network+'/wallets/'+address+'/trades',{per_page:10},120))
+    optional(tradeRequest()),
+    walletHoldings(ctx,address,[network])
   ])
-  if(!p&&!t)ctx.fail(503,'Wallet activity unavailable')
   const stats=p?.data?.attributes
-  return {realized:n(stats?.total_realized_pnl_usd),unrealized:n(stats?.total_unrealized_pnl_usd),
-    trades:(t?.data||[]).map(({attributes:r})=>({dex:r.pool_dex,side:r.kind,value:n(r.volume_in_usd),time:r.block_timestamp}))}
+  const tradesAvailable=Array.isArray(t?.data), balancesAvailable=!warning||positions.length>0
+  if(!stats&&!tradesAvailable&&!balancesAvailable)ctx.fail(503,'Wallet activity unavailable')
+  const priced=positions.filter(x=>Number.isFinite(x.valueUsd))
+  const totalUsd=priced.length?priced.reduce((sum,x)=>sum+x.valueUsd,0):!positions.length&&!warning?0:null
+  const holdings=positions.sort((a,b)=>(b.valueUsd??-1)-(a.valueUsd??-1))
+  await fillImages(ctx.cg,holdings.slice(0,25).map(x=>x.asset))
+  return {holdings,totalUsd,balancesAvailable,tradesAvailable,partial:!!warning||priced.length!==positions.length,
+    realized:n(stats?.total_realized_pnl_usd),unrealized:n(stats?.total_unrealized_pnl_usd),
+    trades:await walletSwaps(ctx,network,positions,tradesAvailable?t.data:[])}
 }
 
 async function research(ctx,a){
@@ -177,6 +196,7 @@ async function research(ctx,a){
 }
 
 export async function handle(ctx){
+  if(ctx.method==='GET'&&ctx.path==='/intelligence/unlocks')return upcomingUnlocks(ctx)
   if(ctx.method==='GET'&&ctx.path==='/intelligence/whale-rules')return {rules:rules(ctx)}
   if(ctx.method!=='POST')return
   switch(ctx.path){
@@ -189,6 +209,7 @@ export async function handle(ctx){
     }
     case '/intelligence/pulse': {
       const a=getAsset(ctx)
+      if(ctx.body.widget===true)return widgetNews(ctx,a)
       return pulse(ctx,a,await derivatives(ctx,a))
     }
     case '/intelligence/heat': {

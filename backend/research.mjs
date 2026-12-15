@@ -1,37 +1,48 @@
 import {checked,seriesFor} from './data.mjs'
+import {fillImages,imageOf} from './images.mjs'
+import {marketSummary} from './summary.mjs'
+import {chartAnalysis} from './levels.mjs'
 const opt=promise=>promise.catch(()=>null)
-const asset=(a,type='coin')=>({id:a.id,symbol:String(a.symbol||a.id).toUpperCase(),name:a.name||a.id,type,image:a.large||(typeof a.image==='string'?a.image:a.image?.small)||a.thumb||''})
-const text=s=>s.toLowerCase().normalize('NFKC').trim()
+const asset=(a,type='coin')=>({id:a.id,symbol:String(a.symbol||a.id).toUpperCase(),name:a.name||a.id,type,image:imageOf(a)})
+const text=s=>String(s??'').toLowerCase().normalize('NFKC').trim()
 const mint=/^(?:[1-9A-HJ-NP-Za-km-z]{32,44}|0x[a-fA-F0-9]{40})$/
 const unique=list=>{
- const seen=new Set()
+ const seen=new Map()
  return list.filter(a=>{
   const key=[a.type,a.network,a.address,a.id].join('|')
-  if(seen.has(key))return false
-  seen.add(key)
+  if(seen.has(key)){
+   const prior=seen.get(key)
+   if(!prior.image && a.image)prior.image=a.image
+   return false
+  }
+  seen.set(key,a)
   return true
  })
 }
-async function directory(cg){
+async function directory(cg,ranks){
  const [c,r,top]=await Promise.all([opt(cg('/coins/list',{},3600)),opt(cg('/rwas/list',{},3600)),opt(cg('/coins/markets',{vs_currency:'usd',per_page:250},900))])
+ if(ranks)top?.forEach((a,i)=>ranks.set(a.id,i))
  return unique([...(top||[]).map(x=>asset(x)),...(r||[]).map(x=>asset(x,'rwa')),...(c||[]).map(x=>asset(x))])
 }
 function poolAssets(result,s){
  const ids=new Set((result?.data||[]).map(x=>x.relationships?.base_token?.data?.id))
  return (result?.included||[]).filter(x=>x.type==='token'&&(ids.has(x.id)||text(x.attributes.address)===text(s))).map(x=>{
   const t=x.attributes
-  return {type:'token',network:x.id.split('_')[0],address:t.address,id:t.coingecko_coin_id||'',symbol:t.symbol,name:t.name,image:t.image_url||''}
+  return {type:'token',network:x.id.split('_')[0],address:t.address,id:t.coingecko_coin_id||'',symbol:t.symbol,name:t.name,image:imageOf(t)}
  })
 }
 export async function search(cg,s){
  if(!s||s.length>155)return []
  const token=mint.test(s)
- const [result,pools,list]=await Promise.all([token?null:opt(cg('/search',{query:s},120)),opt(cg('/onchain/search/pools',{query:s,include:'base_token,quote_token'},120)),token?[]:directory(cg)])
+ const ranks=new Map()
+ const [result,pools,list]=await Promise.all([token?null:opt(cg('/search',{query:s},120)),opt(cg('/onchain/search/pools',{query:s,include:'base_token,quote_token'},120)),token?[]:directory(cg,ranks)])
  if(!result&&!pools&&!list.length)throw Object.assign(new Error('Search temporarily unavailable'),{status:503})
  if(token)return poolAssets(pools,s).filter(x=>x.address===s||(s.startsWith('0x')&&text(x.address)===text(s)))
  const query=text(s)
  const local=list.filter(x=>[x.id,x.name,x.symbol].some(n=>text(n).includes(query)))
- const score=x=>[x.symbol,x.name,x.id].some(k=>text(k||'')===query)?0:1
+ const score=x=>[x.symbol,x.name,x.id].some(k=>text(k)===query)
+   ? (x.type==='coin'?ranks.get(x.id):undefined)??ranks.size
+   : ranks.size+1
  const hits=[...(result?.coins||[]).map(a=>asset(a)),...(result?.rwas||[]).map(a=>asset(a,'rwa')), ...local]
  const sorted=unique(hits).sort((a,b)=>score(a)-score(b))
  return unique([...sorted.slice(0,12),...poolAssets(pools,s),...sorted.slice(12)])
@@ -80,7 +91,18 @@ async function scan(ctx){
  const keywords=[...new Set([...(page.match(/\b(?:0x[\da-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})\b/g)||[]),...(page.match(/\$[a-zA-Z][\w-]*/g)||[]).map(t=>t.slice(1))])].slice(0,4)
  const tokens=(await Promise.all(keywords.filter(t=>mint.test(t)||!found.some(a=>text(a.symbol)===text(t))).map(t=>opt(search(ctx.cg,t))))).flatMap(x=>x||[]).filter(x=>x.type==='token')
  if(!list.length&&!tokens.length)ctx.fail(503,'Catalog unavailable')
- return {assets:unique([...tokens,...found]).slice(0,120)}
+ const assets=unique([...tokens,...found]).slice(0,120)
+ const symbols=new Set(assets.map(a=>text(a.symbol)).filter(Boolean))
+ const identities=new Map()
+ for(const a of [...list,...tokens]){
+  const symbol=text(a.symbol)
+  if(!symbols.has(symbol))continue
+  if(!identities.has(symbol))identities.set(symbol,new Set())
+  identities.get(symbol).add(a.type==='token'?JSON.stringify([a.network,a.address]):a.type+':'+a.id)
+ }
+ const ambiguousSymbols=[...symbols].filter(s=>identities.get(s)?.size>1).map(s=>s.toUpperCase())
+ await fillImages(ctx.cg,assets)
+ return {assets,ambiguousSymbols}
 }
 const num=n=>n!=null&&Number.isFinite(Number(n))?Number(n):null
 async function research({cg,q,fail}){
@@ -91,7 +113,7 @@ async function research({cg,q,fail}){
   const a=t.data.attributes,m=meta?.data?.attributes,p=pools?.data?.[0]?.attributes
   const time=days==='1'?'minute':days==='7'?'hour':'day'
   const chart=p?await opt(cg(root+'/pools/'+checked(p.address)+'/ohlcv/'+time,{token:address,aggregate:days==='1'?5:1,limit:days==='1'?288:days==='7'?168:days})):null
-  return {asset:{...asset(a,'token'),id:a.coingecko_coin_id||'',address,network:net,image:a.image_url||''},price:num(a.price_usd),change:num(p?.price_change_percentage?.h24),cap:num(a.market_cap_usd),fdv:num(a.fdv_usd),liquidity:num(a.total_reserve_in_usd),volume:num(a.volume_usd?.h24),supply:num(a.normalized_total_supply),points:seriesFor(chart).map(r=>r[1]),times:seriesFor(chart).map(r=>r[0]-60000),description:m?.description,score:m?.gt_score,holders:m?.holders?.count,mint:m?.mint_authority,freeze:m?.freeze_authority,developer:m?.developer_holding_percentage,pool:p?.name,poolAddress:p?.address,updated:a.last_trade_timestamp}
+  return {asset:{...asset(a,'token'),id:a.coingecko_coin_id||'',address,network:net,image:imageOf(a)||imageOf(m)},price:num(a.price_usd),change:num(p?.price_change_percentage?.h24),cap:num(a.market_cap_usd),fdv:num(a.fdv_usd),liquidity:num(a.total_reserve_in_usd),volume:num(a.volume_usd?.h24),supply:num(a.normalized_total_supply),points:seriesFor(chart).map(r=>r[1]),times:seriesFor(chart).map(r=>r[0]-60000),description:m?.description,score:m?.gt_score,holders:m?.holders?.count,mint:m?.mint_authority,freeze:m?.freeze_authority,developer:m?.developer_holding_percentage,pool:p?.name,poolAddress:p?.address,updated:a.last_trade_timestamp}
  }
  const id=checked(q.id)
  if(q.type==='rwa'){
@@ -110,9 +132,14 @@ export async function handle(ctx){
  if(path==='/search'){
   const all=await search(cg,String(q.q||'').trim().replace(/^\$/,''))
   const offset=Math.max(0,Math.trunc(Number(q.offset)||0))
-  return {assets:all.slice(offset,offset+80),more:all.length>offset+80}
+  const assets=all.slice(offset,offset+80)
+  await fillImages(cg,assets)
+  return {assets,more:all.length>offset+80}
  }
- if(path==='/research')return research(ctx)
+ if(path==='/research'){
+  const d=await research(ctx)
+  return {...d,summary:marketSummary(d),analysis:chartAnalysis(d,q.days)}
+ }
  if(path==='/today'){
   const [g,coins,rwas]=await Promise.all([opt(cg('/global',{},120)),opt(cg('/coins/markets',{vs_currency:'usd',per_page:18,sparkline:true},90)),opt(cg('/rwas/markets',{per_page:5},90))])
   if(!coins&&!g&&!rwas)ctx.fail(503,'Markets unavailable')

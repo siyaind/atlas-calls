@@ -1,4 +1,32 @@
 import {handle as everyday} from './everyday.mjs'
+import {refreshCalls} from './calls.mjs'
+
+export function briefRows(p, watch, calls){
+ const watched=[...(watch?.items||[])].sort((a,b)=>Math.abs(b.change24h||0)-Math.abs(a.change24h||0))
+ const active=calls.filter(c=>c.status==='pending').sort((a,b)=>a.dueAt-b.dueAt)
+ const completed=calls.filter(c=>c.status==='resolved').sort((a,b)=>b.dueAt-a.dueAt)
+ const latest=completed[0]
+ return {
+   portfolio:p && (p.positions.length || p.warning || p.change) ? {
+     totalUsd:p.totalUsd,partial:!!p.warning||p.unpriced>0,change:p.change
+   }:null,
+   watched:watched.slice(0,3),
+   calls:calls.length?{active:active.length,next:active[0]?.dueAt,
+     unavailable:calls.filter(c=>c.status==='unavailable').length,
+     latest:latest&&{id:latest.id,hours:latest.hours??1,correct:latest.correct??null,symbol:latest.asset.symbol,benchmark:latest.benchmark,
+       decision:latest.decision,edgePct:latest.edgePct,at:latest.dueAt}}:null
+ }
+}
+
+async function dashboard(ctx){
+ const parts=await Promise.allSettled([
+  everyday({...ctx,path:'/portfolio',q:{}}),
+  everyday({...ctx,path:'/watchlist',q:{}}),
+  ctx.wallet?refreshCalls(ctx,ctx.wallet):[]
+ ])
+ const [p,w,c]=parts.map(r=>r.value)
+ return {...briefRows(p,w,c||[]),partial:parts.some(r=>r.status==='rejected')}
+}
 
 function returns(values) {
  const a=(values||[]).slice(-169)
@@ -20,6 +48,7 @@ export function related(a,b){
 }
 
 export async function handle(ctx){
+ if(ctx.method==='GET'&&ctx.path==='/dashboard')return dashboard(ctx)
  if(ctx.method!=='GET'||ctx.path!=='/personal')return
  const {db,device,cg}=ctx
  const assets=db.prepare('SELECT asset FROM daily_assets WHERE device=? AND (watched=1 OR quantity IS NOT NULL) ORDER BY rowid DESC LIMIT 100').all(device).map(r=>JSON.parse(r.asset))

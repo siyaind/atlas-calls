@@ -37,7 +37,6 @@ private fun JSONObject.moneyValue(name: String) = intelNum(name)?.let { usd(it) 
 private fun JSONObject.rate(name: String) = intelNum(name)?.let { String.format(Locale.US, "%+.5f%%", it) } ?: "—"
 private fun JSONObject.people(name: String) = optJSONArray(name)?.objects().orEmpty()
 private fun String.clippedKey() = if (length > 16) take(6) + "…" + takeLast(6) else this
-private fun JSONObject.walletKey() = optString("network") + ":" + optString("address")
 
 @Composable
 private fun IntelPair(label: String, value: String) {
@@ -51,15 +50,18 @@ private fun IntelPair(label: String, value: String) {
 private fun PerpSummary(data: JSONObject) {
     AtlasCard {
         Caption(data.getString("source") + " · Open interest")
-        Text(data.moneyValue("interest"), style = MaterialTheme.typography.headlineMedium, color = Ink)
+        Text(data.intelNum("interest")?.let{money(it)}?:"—", style = MaterialTheme.typography.headlineMedium, color = Ink)
         val points = data.people("history").mapNotNull { it.intelNum("interest") }
         if (points.size > 1) {
-            Caption("Recent observations")
+            val history=data.people("history")
+            val start=history.first().optLong("bucket")
+            val end=history.last().optLong("bucket")
+            Caption("Atlas samples · "+stamp(start)+" – "+stamp(end))
             Box(Modifier.fillMaxWidth().height(70.dp)) { Chart(points) }
         }
         val funding = data.people("history").mapNotNull { it.intelNum("funding") }
         if (funding.size > 1) {
-            Caption("Funding · recent observations")
+            Caption("Reported funding · intervals vary by venue")
             Box(Modifier.fillMaxWidth().height(54.dp)) { Chart(funding) }
         }
         data.intelNum("change1")?.let { IntelPair("OI · 1h", pct(it)) }
@@ -113,48 +115,13 @@ private fun WalletRow(
 }
 
 @Composable
-private fun AddressDetail(app: Atlas, row: JSONObject, remove: () -> Unit) {
-    var expanded by remember(row) { mutableStateOf(false) }
-    var report by remember(row) { mutableStateOf<JSONObject?>(null) }
-    var failed by remember(row) { mutableStateOf(false) }
-    LaunchedEffect(expanded, row) {
-        if (expanded && report == null) {
-            failed = false
-            try { report = app.api("/intelligence/wallet", row) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
-        }
-    }
-    AtlasCard(onClick = { expanded = !expanded }) {
-        IntelPair(row.getString("network"), row.getString("address").clippedKey())
-        if (expanded) {
-            Caption(row.getString("address"))
-            when {
-                failed -> Caption("Wallet activity unavailable")
-                report == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                else -> report?.let { r ->
-                    IntelPair("Realized PnL", r.moneyValue("realized"))
-                    IntelPair("Unrealized PnL", r.moneyValue("unrealized"))
-                    r.people("trades").forEach { trade ->
-                        IntelPair(trade.optString("dex") + " · " + trade.optString("side"), trade.moneyValue("value"))
-                        Caption(trade.optString("time"))
-                    }
-                }
-            }
-            TextButton(onClick = remove) { Text("Unfollow", color = Coral) }
-        }
-    }
-}
-
-@Composable
 fun IntelligenceScreen(app: Atlas) {
     val asset = app.asset
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf("pulse") }
+    var tab by app::analysisTab
     var data by remember(asset, tab) { mutableStateOf<JSONObject?>(null) }
     val turns = remember(asset){ mutableStateListOf<JSONObject>() }
     var question by remember(asset) { mutableStateOf("") }
-    var typed by remember { mutableStateOf("") }
     var request by remember(asset, tab) { mutableIntStateOf(0) }
     var loading by remember(asset, tab) { mutableStateOf(false) }
     var error by remember(asset, tab) { mutableStateOf<String?>(null) }
@@ -170,7 +137,7 @@ fun IntelligenceScreen(app: Atlas) {
                 val result = app.api("/intelligence/watch", JSONObject().put("network", network)
                     .put("address", address).put("active", active))
                 wallets = result.people("wallets")
-                typed = ""
+                if(!active)Widgets.walletRemoved(app.activity,"$network:$address")
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { app.message(e.message ?: "Update failed") }
             finally { saving = false }
@@ -216,10 +183,10 @@ fun IntelligenceScreen(app: Atlas) {
                 if (tab != "research") TextButton(onClick = { request++ }, enabled = !loading) { Text("Refresh") }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("pulse" to "Pulse", "research" to "Research", "whales" to "Whales", "perps" to "Perps", "heat" to "Liquidations",
-                    "money" to "Smart money", "wallets" to "Following")
+                listOf("pulse" to "Risk", "research" to "Research", "whales" to "Whales", "perps" to "Funding & OI", "heat" to "Liquidations",
+                    "money" to "Holders", "wallets" to "Wallet tracker")
                     .forEach { (value, label) ->
-                        FilterChip(selected = value == tab, onClick = { tab = value }, label = { Text(label) })
+                        FilterChip(selected = value == tab, onClick = { if(value=="wallets")app.trackWallet() else tab = value }, label = { Text(label) })
                     }
             }
         }
@@ -227,7 +194,7 @@ fun IntelligenceScreen(app: Atlas) {
             OutlinedTextField(value = question, onValueChange = { question = it.take(400) },
                 label = { Text(if(turns.isEmpty())"Research question" else "Follow-up question") }, enabled=!loading, modifier = Modifier.fillMaxWidth(), maxLines = 4)
             Spacer(Modifier.height(10.dp))
-            Action(if (question.isBlank()) "Generate brief" else "Ask Atlas", !loading) { request++ }
+            Action(if (question.isBlank()) "Generate brief" else "Research question", !loading) { request++ }
         }
         if (tab=="research") {
             item {
@@ -311,19 +278,6 @@ fun IntelligenceScreen(app: Atlas) {
             }
             "research" -> item {
                 d.optJSONObject("signal")?.let { MarketPulse(it) }
-            }
-            "wallets" -> {
-                item {
-                    OutlinedTextField(typed, { typed = it.trim().take(44) }, label = { Text("Solana address") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(8.dp))
-                    Action("Follow wallet", !saving && typed.matches(Regex("[1-9A-HJ-NP-Za-km-z]{32,44}"))) {
-                        follow("solana", typed, true)
-                    }
-                }
-                items(wallets, key = { it.walletKey() }) { row ->
-                    AddressDetail(app, row) { follow(row.getString("network"), row.getString("address"), false) }
-                }
             }
         }
     }

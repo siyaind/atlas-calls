@@ -42,7 +42,7 @@ function fixture(t) {
     const draft=await request('/calls/challenge',{asset:market,decision})
     return request('/calls',owner.answer(draft))
   }
-  return {state,request,owner,connect,call}
+  return {state,request,owner,connect,call,db}
 }
 
 test('login requires valid wallet, message, device, unexpired nonce and single-use signature', async t=>{
@@ -141,4 +141,101 @@ test('token call keeps the same signed DEX pool across a change of market leader
   state.pool='second'
   await request('/calls')
   assert.deepEqual(state.pools,['first','first'])
+})
+
+test('4h USD decisions settle against cash and private notes stay in the signer journal',async t=>{
+  const {state,request,owner,connect}=fixture(t)
+  await connect()
+  const body={asset,decision:'follow',hours:4,benchmark:'USD',source:'Private desk',reason:'Testing private note'}
+  const challenge=await request('/calls/challenge',body)
+  assert.match(challenge.message,/Duration 4 hours/)
+  assert.doesNotMatch(JSON.stringify(challenge),/Private desk|private note/)
+  const {call}=await request('/calls',{...owner.answer(challenge),...body,hours:1,benchmark:'SOL'})
+  assert.equal(call.dueAt,origin+4*HOUR)
+  assert.equal(call.benchmark,'USD')
+  assert.doesNotMatch(JSON.stringify(call),/Private desk|private note/)
+  state.time+=HOUR
+  assert.equal((await request('/calls')).calls[0].status,'pending')
+  state.time+=3*HOUR
+  state.prices={bitcoin:110,solana:90}
+  const [settled]=(await request('/calls')).calls
+  assert.equal(settled.correct,true)
+  assert.equal(settled.solReturnPct,0)
+  assert.equal(settled.source,body.source)
+  assert.equal(settled.reason,body.reason)
+  state.wallet=identity().wallet
+  assert.deepEqual(await request('/calls'),{calls:[]})
+})
+
+test('24h replays use the selected interval and reject unsupported terms',async t=>{
+  const {request}=fixture(t)
+  const body={asset,decision:'pass',hours:24,benchmark:'SOL'}
+  const {call}=await request('/calls/replay',body)
+  assert.equal(call.dueAt-call.createdAt,24*HOUR)
+  for(const invalid of [{hours:0},{hours:12},{hours:'4'},{benchmark:'ETH'},{asset:{...asset,id:'solana'}}]){
+    await assert.rejects(request('/calls/replay',{...body,...invalid}),{code:400})
+  }
+})
+
+test('a signed call can be reviewed by its installation without a wallet session or journal data',async t=>{
+  const {state,request,owner,connect}=fixture(t)
+  await connect()
+  const challenge=await request('/calls/challenge',{asset,decision:'pass',hours:4,benchmark:'SOL'})
+  assert.match(challenge.message,/underperform SOL/)
+  const {call}=await request('/calls',{...owner.answer(challenge),source:'Private desk',reason:'Testing private note'})
+  state.wallet=''
+  const check=()=>request('/calls/review',{id:call.id})
+  assert.equal((await check()).status,'pending')
+  state.device='other'
+  assert.deepEqual(await check(),{status:'private'})
+  state.device='phone 1'
+  state.time+=4*HOUR
+  state.prices={bitcoin:97,solana:49.5}
+  const result=await check()
+  assert.equal(result.status,'resolved')
+  assert.equal(result.correct,true)
+  assert.ok(Math.abs(result.edgePct+2)<1e-6)
+  assert.doesNotMatch(JSON.stringify(result),/wallet|source|message|signature|Private desk|private note/)
+  state.time+=7*24*HOUR
+  assert.deepEqual(await check(),{status:'private'})
+})
+
+test('failed observations are retried and ties remain unscored',async t=>{
+  const {state,request,connect,call}=fixture(t)
+  await connect()
+  const {call:row}=await call()
+  state.time+=HOUR
+  state.prices.bitcoin=null
+  const check=()=>request('/calls/review',{id:row.id})
+  assert.equal((await check()).status,'unavailable')
+  const n=state.calls.length
+  assert.equal((await check()).status,'unavailable')
+  assert.equal(state.calls.length,n)
+  state.time+=60_000
+  state.prices.bitcoin=100
+  const tie=await check()
+  assert.equal(tie.status,'resolved')
+  assert.equal(tie.correct,null)
+})
+
+test('older missed settlements remain eligible and a successful Pass stays correct on Today',async t=>{
+  const {briefRows}=await import('./personal.mjs')
+  const {settleDue}=await import('./tasks.mjs')
+  const {state,request,owner,connect,db}=fixture(t)
+  await connect()
+  const challenge=await request('/calls/challenge',{asset,decision:'pass',hours:4,benchmark:'SOL'})
+  const {call}=await request('/calls',owner.answer(challenge))
+  state.time+=48*HOUR
+  state.prices={bitcoin:97,solana:49.5}
+  await settleDue({db,now:()=>state.time,price:async(a,at)=>({usd:state.prices[a.id],at})})
+  const saved=JSON.parse(db.prepare('SELECT record FROM calls WHERE id=?').get(call.id).record)
+  assert.equal(saved.status,'resolved')
+  assert.equal(saved.exitAt,call.dueAt)
+  const {calls}=await request('/calls')
+  const {latest}=briefRows(null,null,calls).calls
+  assert.equal(latest.id,call.id)
+  assert.equal(latest.benchmark,'SOL')
+  assert.equal(latest.hours,4)
+  assert.equal(latest.correct,true)
+  assert.ok(latest.edgePct<0)
 })

@@ -1,3 +1,17 @@
 <resources>
     <string name="app_name">Atlas Calls</string>
+    <string name="widget_news">Watchlist news</string>
+    <string name="detail_news">Headlines for your coins</string>
+    <string name="widget_levels">Near my levels</string>
+    <string name="widget_portfolio">Portfolio value</string>
+    <string name="detail_portfolio">Saved wallets and manual holdings with optional dollar values</string>
+    <string name="detail_levels">Prices near alerts, support and resistance</string>
+    <string name="widget_moves">Wallet moves</string>
+    <string name="detail_moves">Recent swaps from tracked wallets</string>
+    <string name="widget_events">Next event</string>
+    <string name="detail_events">Upcoming releases and market events</string>
+    <string name="widget_futures">Futures watch</string>
+    <string name="detail_futures">Funding, open interest and price changes</string>
+    <string name="widget_matches">New matches</string>
+    <string name="detail_matches">Changes in your Megafilter results</string>
 </resources>

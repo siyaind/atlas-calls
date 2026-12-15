@@ -10,9 +10,18 @@ import org.json.*
 import java.net.*
 import java.util.*
 
-class AtlasApplication : Application() {
+val serviceBase = if(BuildConfig.DEBUG) "http://127.0.0.1:8787" else "https://atlascalls.xyz/api"
+
+class AtlasApplication : Application(), coil.ImageLoaderFactory {
+    // Redirects must not extend the approved asset hosts. Coil keeps a shared memory and disk cache.
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .okHttpClient(okhttp3.OkHttpClient.Builder().followRedirects(false).build())
+        .build()
+
     override fun onCreate() {
         super.onCreate()
+        NoticeSync.restore(this)
+        if(!preferences(this).contains("since"))preferences(this).edit().putLong("since",System.currentTimeMillis()).apply()
         val prefs = getSharedPreferences("installation", MODE_PRIVATE)
         device = prefs.getString("id",null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString("id",it).commit()
@@ -20,11 +29,12 @@ class AtlasApplication : Application() {
     }
 }
 private lateinit var device: String
+private class SessionExpired:Exception("Wallet session expired · Reconnect")
 
 suspend fun request(path: String, body: JSONObject? = null, token: String = ""): JSONObject =
     withContext(Dispatchers.IO) {
         require(path.startsWith("/") && !path.startsWith("//"))
-        val http = URL("http://127.0.0.1:8787$path").openConnection() as HttpURLConnection
+        val http = URL("$serviceBase$path").openConnection() as HttpURLConnection
         try {
             http.connectTimeout = 4500
             http.readTimeout = 50000
@@ -40,6 +50,7 @@ suspend fun request(path: String, body: JSONObject? = null, token: String = ""):
             val ok = http.responseCode in 200..299
             val raw = (if(ok) http.inputStream else http.errorStream)?.bufferedReader()?.use { it.readText() }
             val json = raw?.let { JSONObject(it) } ?: error("Service unavailable")
+            if(http.responseCode==401&&token.isNotBlank()&&json.optString("error").contains("session expired",true)) throw SessionExpired()
             if(!ok) error(json.optString("error","Request failed"))
             json
         } catch(e: java.io.IOException) { error("Connection unavailable") }
@@ -64,22 +75,69 @@ class Atlas(val activity:ComponentActivity) {
     val route get()=history.last().route
     val canBack get()=history.size>1
     var scanPdf by mutableStateOf(false)
-    var scanConfirmed by mutableStateOf(false)
     var scanText by mutableStateOf("")
     var scanUri by mutableStateOf<Uri?>(null)
+    var alertPage by mutableIntStateOf(0)
+    var focusedCallId by mutableStateOf("")
+    var draftCallAsset by mutableStateOf<Asset?>(null)
+    var openWatchlist by mutableStateOf(false)
+    var trackerRequest by mutableIntStateOf(0)
+    internal val discoveryState=DiscoveryState()
+    var swapReminderId by mutableStateOf("")
+    var hideBalances by mutableStateOf(activity.getSharedPreferences("appearance",0).getBoolean("hide",false))
+    var swapOrders=false
+    var trackerAddress=""
+    var trackerSelection=""
+    var widgetId by mutableIntStateOf(-1)
+    var tradesFirst=false
+    fun trackWallet(address:String=""){tradesFirst=false;trackerAddress=address;trackerSelection="";go("tracker")}
     var query by mutableStateOf("")
     fun go(route:String,asset:Asset=this.asset) {
         if(history.last()!=Destination(route,asset)) history.add(Destination(route,asset))
     }
     fun tab(route:String) {
+        focusedCallId=""
+        if(route=="alerts")alertPage=0
         history[0] = Destination(route,Solana)
         while(history.size>1)history.removeAt(history.lastIndex)
     }
     fun back(){ if(canBack)history.removeAt(history.lastIndex) }
-    fun search(){query="";go("search")}
-    fun scan(text:String="",uri:Uri?=null,pdf:Boolean=false){scanConfirmed=false;scanPdf=pdf;scanText=text;scanUri=uri;go("scan")}
+    var discoveryMode by mutableStateOf("search")
+    var discoverySignals by mutableStateOf<String?>(null)
+    var discoveryFilters by mutableStateOf<Map<String,String>>(emptyMap())
+    var analysisTab by mutableStateOf("pulse")
+    fun analysis(asset:Asset,tab:String){analysisTab=tab;go("intelligence",asset)}
+    fun megafilter(mode:String="coins"){query="";discoverySignals=null;discoveryMode=mode;discoveryFilters=emptyMap();go("search")}
+    fun search(){query="";discoverySignals=null;discoveryMode="search";discoveryFilters=emptyMap();go("search")}
+    fun scan(text:String="",uri:Uri?=null,pdf:Boolean=false){
+        discoveryState.scan=null
+        scanPdf=pdf;scanText=text;scanUri=uri;go("scan")
+    }
     fun message(text:String){Toast.makeText(activity,text,Toast.LENGTH_SHORT).show()}
-    suspend fun api(path:String,body:JSONObject?=null)=request(path,body,wallet.session)
+    fun store(out:android.os.Bundle){
+        out.putString("routes",JSONArray(history.takeLast(12).map{it.asset.json().put("route",it.route)}).toString())
+        out.putInt("alertsTab",alertPage)
+        out.putString("query",query.take(500))
+        out.putString("mode",discoveryMode)
+        out.putString("analysis",analysisTab)
+    }
+    fun restore(b:android.os.Bundle){
+        val entries=JSONArray(b.getString("routes","[]")).objects().map{Destination(it.getString("route"),Asset.from(it))}
+        if(entries.isNotEmpty()){history.clear();history.addAll(entries)}
+        alertPage=b.getInt("alertsTab")
+        query=b.getString("query","")
+        discoveryMode=b.getString("mode","search")
+        analysisTab=b.getString("analysis","pulse")
+    }
+    suspend fun api(path:String,body:JSONObject?=null):JSONObject{
+        val sent=wallet.session
+        return try{request(path,body,sent)}catch(e:SessionExpired){
+            withContext(Dispatchers.Main.immediate){
+                if(wallet.session==sent){wallet.expire();message("Wallet session expired · Reconnect")}
+            }
+            if(body==null && path.substringBefore('?') in setOf("/today","/search","/research","/markets","/rwa","/rwa/history"))request(path) else throw e
+        }
+    }
 }
 
 fun enc(value:String):String = Uri.encode(value)

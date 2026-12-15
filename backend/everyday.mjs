@@ -1,6 +1,7 @@
 // Personal state belongs to this installation so a background worker never
 // needs to retain an authenticated wallet session.
 import { randomUUID, createHash } from 'node:crypto';
+import { fillImages, imageOf } from './images.mjs';
 
 export function init(db) {
   db.exec(`
@@ -18,6 +19,10 @@ export function init(db) {
     CREATE TABLE IF NOT EXISTS portfolio_values (
       device TEXT, scope TEXT, bucket INTEGER, observed INTEGER, amount REAL,
       PRIMARY KEY(device,scope,bucket)
+    );
+    CREATE TABLE IF NOT EXISTS portfolio_snapshots (
+      device TEXT, scope TEXT, observed INTEGER, holdings TEXT,
+      prior_at INTEGER, prior TEXT, PRIMARY KEY(device,scope)
     );
     CREATE TABLE IF NOT EXISTS daily_alert (
       device TEXT NOT NULL, id TEXT PRIMARY KEY, asset TEXT NOT NULL,
@@ -53,7 +58,7 @@ function validateAsset(a, fail) {
   }
   if (a.type === 'token' ? !out.network || !out.address : !out.id)
     fail(400,'Missing asset identifier.');
-  out.image = typeof a.image === 'string' && a.image.startsWith('https://') ? a.image.slice(0,512) : '';
+  out.image = imageOf(a);
   return out;
 }
 
@@ -61,7 +66,7 @@ function key(a) {
   return a.type === 'token' ? JSON.stringify([a.type,a.network,a.address]) : a.type + ':' + a.id;
 }
 
-const coin = c => ({id:c.id, symbol:c.symbol.toUpperCase(), name:c.name, type:'coin', image:c.image || c.thumb || ''});
+const coin = c => ({id:c.id, symbol:c.symbol.toUpperCase(), name:c.name, type:'coin', image:imageOf(c)});
 const marketItem = c => ({
   asset:coin(c), priceUsd:number(c.current_price), change24h:number(c.price_change_percentage_24h),
   rank:c.market_cap_rank, marketCap:number(c.market_cap), volume:number(c.total_volume)
@@ -91,7 +96,7 @@ async function quotes(ctx,assets) {
   const unique = new Map(assets.map(a=>[key(a),a]));
   const ids = [...unique.values()].filter(a=>a.type==='coin').map(a=>a.id);
   const prices = new Map();
-  if (ids.length > 1) {
+  if (ids.length > 1 || (ctx.path==='/watchlist' && ids.length)) {
     try {
       const data = await ctx.cg('/simple/price',{ids:ids.sort().join(','),vs_currencies:'usd',include_24hr_change:true},45);
       for (const id of ids) {
@@ -108,6 +113,24 @@ async function quotes(ctx,assets) {
     while (pending.length) {
       const [k,a] = pending.pop();
       try {
+        if (ctx.path==='/watchlist' && a.type==='rwa') {
+          const data=await ctx.cg('/rwas/'+a.id,{tokenized_market_data:true},30);
+          const quote=data.tokenized_market_data;
+          if(number(quote?.current_price)>0){
+            prices.set(k,{priceUsd:number(quote.current_price),change24h:number(quote.price_change_percentage_24h)});
+            continue;
+          }
+        }
+        if (ctx.path==='/watchlist' && a.type==='token') {
+          const data=await ctx.cg('/onchain/networks/'+a.network+'/tokens/'+a.address,{},15);
+          const quote=data.data?.attributes;
+          if(number(quote?.price_usd)>0){
+            prices.set(k,{priceUsd:number(quote.price_usd),change24h:number(quote.price_change_percentage?.h24)});
+            continue;
+          }
+        }
+      } catch { /* Retain the ordinary quote fallback when metadata is unavailable. */ }
+      try {
         const usd = number((await ctx.price(a)).usd);
         if (usd > 0) prices.set(k,{priceUsd:usd});
       } catch { /* Unknown quotes remain unavailable, never zero. */ }
@@ -116,7 +139,7 @@ async function quotes(ctx,assets) {
   return prices;
 }
 
-const EVM = ['eth','base','bsc','polygon_pos','arbitrum','optimism','avax','stable','robinhood','linea','arc','monad','unichain','zksync','world-chain','hyperevm'];
+export const EVM = ['eth','base','bsc','polygon_pos','arbitrum','optimism','avax','stable','robinhood','linea','arc','monad','unichain','zksync','world-chain','hyperevm'];
 
 function walletPosition(b,network) {
   const quantity = number(b.balance) ?? (number(b.balance_raw) !== null && Number.isInteger(b.decimals)
@@ -126,14 +149,14 @@ function walletPosition(b,network) {
   const id=b.coingecko_coin_id || (native && network==='solana'?'solana':'');
   const asset = {
     id, symbol:b.symbol || (id==='solana'?'SOL':network.toUpperCase()),
-    name:b.name || (id==='solana'?'Solana':b.address), network,
+    name:b.name || (id==='solana'?'Solana':b.address), network,image:imageOf(b),
     type:native&&id?'coin':'token',address:native&&id?'':b.address
   };
   return {asset,network,quantity,priceUsd,source:'wallet',valueUsd:number(b.value_usd) ??
     (quantity !== null && priceUsd !== null ? quantity*priceUsd : null)};
 }
 
-async function walletHoldings(ctx, address, networks) {
+export async function walletHoldings(ctx, address, networks) {
   if (!address) return {positions:[]};
   const positions = [];
   const seen = new Set();
@@ -159,7 +182,49 @@ async function walletHoldings(ctx, address, networks) {
   return {positions, warning:totalCount>positions.length ? 'Total includes '+positions.length+' of '+totalCount+' wallet assets' : ''};
 }
 
-async function portfolio(ctx) {
+// Compare two complete observations in the same wallet scope. The opening
+// quantity receives the observed price move. Net quantity changes are valued
+// at the closing price, or the opening value if the position disappeared.
+// This reconciles to the change in value and is not realized trading P&L.
+function attribution(db,device,scope,now,positions,totalUsd) {
+  if(positions.some(p=>!(p.quantity>0) || !Number.isFinite(p.quantity) || !Number.isFinite(p.valueUsd)))return;
+  const identity=p=>JSON.stringify([p.source,p.network||'',key(p.asset)]);
+  const current=positions.map(p=>[identity(p),p.quantity,p.valueUsd]).sort(([a],[b])=>a<b?-1:a>b?1:0);
+  if(new Set(current.map(([id])=>id)).size!==current.length)return;
+  const encoded=JSON.stringify(current);
+  const last=db.prepare('SELECT * FROM portfolio_snapshots WHERE device=? AND scope=?').get(device,scope);
+  if(!last && !current.length)return;
+  const repeated=last?.holdings===encoded;
+  const prior=repeated?last.prior:last?.holdings;
+  const since=repeated?last.prior_at:last?.observed;
+  if(!repeated){
+    db.prepare('INSERT OR REPLACE INTO portfolio_snapshots VALUES(?,?,?,?,?,?)')
+      .run(device,scope,now,encoded,since??null,prior??null);
+    db.prepare('DELETE FROM portfolio_snapshots WHERE device=? AND observed<?').run(device,now-366*86400000);
+  }
+  if(!prior || since>now)return;
+  const opening=JSON.parse(prior);
+  const previous=new Map(opening.map(([id,q,v])=>[id,{q,v}]));
+  const impacts=new Map();
+  let marketUsd=0;
+  for(const p of positions){
+    const old=previous.get(identity(p));
+    if(!old)continue;
+    const effect=old.q*(p.valueUsd/p.quantity-old.v/old.q);
+    if(!Number.isFinite(effect))return;
+    const id=key(p.asset);
+    const impact=impacts.get(id)??{asset:p.asset,marketUsd:0};
+    impact.marketUsd+=effect;
+    impacts.set(id,impact);
+    marketUsd+=effect;
+  }
+  const delta=totalUsd-opening.reduce((sum,[,,value])=>sum+value,0);
+  const drivers=[...impacts.values()].filter(row=>row.marketUsd!==0)
+    .sort((a,b)=>Math.abs(b.marketUsd)-Math.abs(a.marketUsd));
+  return {since,marketUsd,balanceUsd:delta-marketUsd,drivers};
+}
+
+export async function portfolio(ctx) {
   const {db,device,wallet} = ctx;
   const watch = db.prepare('SELECT address FROM daily_wallet WHERE device=?').get(device)?.address || '';
   const address = watch || wallet || '';
@@ -178,13 +243,19 @@ async function portfolio(ctx) {
   const totalUsd=valued.length || (!positions.length && !incomplete) ? valued.reduce((s,p)=>s+p.valueUsd,0) : null;
   const scope=createHash('sha256').update(JSON.stringify([address,evm])).digest('hex');
   const now=ctx.now?.()??Date.now();
-  if(!incomplete && Number.isFinite(totalUsd) && positions.length && valued.length===positions.length){
-    db.prepare('INSERT OR REPLACE INTO portfolio_values VALUES(?,?,?,?,?)').run(device,scope,Math.floor(now/900000),now,totalUsd);
-    db.prepare('DELETE FROM portfolio_values WHERE device=? AND observed<?').run(device,now-366*86400000);
+  let change;
+  if(ctx.path!=='/discover' && !incomplete && Number.isFinite(totalUsd) && valued.length===positions.length){
+    if(ctx.path==='/portfolio'&&ctx.q?.widget!=='true')change=attribution(db,device,scope,now,positions,totalUsd);
+    if(positions.length || change){
+      db.prepare(`INSERT INTO portfolio_values VALUES(?,?,?,?,?) ON CONFLICT(device,scope,bucket)
+        DO UPDATE SET observed=excluded.observed,amount=excluded.amount WHERE amount IS NOT excluded.amount`)
+        .run(device,scope,Math.floor(now/900000),now,totalUsd);
+      db.prepare('DELETE FROM portfolio_values WHERE device=? AND observed<?').run(device,now-366*86400000);
+    }
   }
   const history=db.prepare('SELECT observed AS at,amount AS usd FROM portfolio_values WHERE device=? AND scope=? AND observed>=? ORDER BY observed').all(device,scope,now-90*86400000);
   return {wallet:address, watch, evm, positions, warning:incomplete?'Wallet sync incomplete · partial total':'',
-    unpriced:positions.length-valued.length, totalUsd, history};
+    unpriced:positions.length-valued.length, totalUsd, history,change};
 }
 
 // Backcast today's quantities, separately from observed portfolio values.
@@ -232,7 +303,20 @@ async function historical(ctx) {
 }
 
 function rulesFor(ctx) {
-  return ctx.db.prepare('SELECT * FROM daily_alert WHERE device=? ORDER BY rowid DESC').all(ctx.device);
+  // Older installs could create the exact same rule twice. Prefer an active
+  // rule already inside its band so an app update cannot trigger a second hit.
+  const rows=ctx.db.prepare('SELECT * FROM daily_alert WHERE device=? ORDER BY rowid DESC').all(ctx.device)
+  const winners=new Map()
+  for(const row of rows){
+    const id=JSON.stringify([key(JSON.parse(row.asset)),row.direction,row.target])
+    const prior=winners.get(id)
+    if(!prior||2*row.active+row.inside>2*prior.active+prior.inside)winners.set(id,row)
+  }
+  if(winners.size===rows.length)return rows
+  const keep=new Set(winners.values())
+  const remove=ctx.db.prepare('DELETE FROM daily_alert WHERE device=? AND id=?')
+  for(const row of rows)if(!keep.has(row))remove.run(ctx.device,row.id)
+  return rows.filter(r=>keep.has(r))
 }
 
 function alerts(ctx) {
@@ -269,18 +353,47 @@ async function evaluate(ctx) {
   return {...alerts(ctx), unavailable};
 }
 
+// CoinGecko reports both fiat quotes against 1 BTC. The endpoint has no
+// provider timestamp, so retain when this exact response was first fetched.
+const receivedRates=new WeakMap();
+async function localValue(ctx,totalUsd) {
+  const currency=String(ctx.q?.currency??'USD').toUpperCase();
+  if(!['INR','EUR','GBP'].includes(currency)||!Number.isFinite(totalUsd))return;
+  try{
+    const response=await ctx.cg('/exchange_rates',{},300);
+    const usd=response.rates?.usd?.value,local=response.rates?.[currency.toLowerCase()]?.value;
+    if(!Number.isFinite(usd)||usd<=0||!Number.isFinite(local)||local<=0)return;
+    const amount=totalUsd*(local/usd);
+    if(!Number.isFinite(amount))return;
+    if(!receivedRates.has(response))receivedRates.set(response,Date.now());
+    return {currency,amount,fetchedAt:receivedRates.get(response)};
+  }catch{return}
+}
+
 export async function handle(ctx) {
   const {method,path,db,body:b,device,fail} = ctx;
   if (method === 'GET' && path === '/markets') return markets(ctx);
   if (!['/portfolio','/portfolio/history','/portfolio/wallet','/portfolio/manual','/watchlist','/alerts','/alerts/evaluate'].includes(path)) return;
   if (!device) fail(401,'Device identity required.');
   if (method==='GET') {
-    if (path==='/portfolio') return portfolio(ctx);
+    if (path==='/portfolio') {
+      const data=await portfolio(ctx);
+      const [conversion]=await Promise.all([
+        data.positions.length?localValue(ctx,data.totalUsd):undefined,
+        fillImages(ctx.cg,data.positions.map(p=>p.asset))
+      ]);
+      if(conversion)data.conversion=conversion;
+      return data;
+    }
     if (path==='/portfolio/history') return historical(ctx);
-    if (path==='/alerts') return alerts(ctx);
+    if (path==='/alerts') {
+      const data=alerts(ctx);
+      await fillImages(ctx.cg,[...data.rules,...data.events].map(r=>r.asset));
+      return data;
+    }
     if (path==='/watchlist') {
       const assets = db.prepare('SELECT asset FROM daily_assets WHERE device=? AND watched=1 ORDER BY rowid DESC').all(device).map(r=>JSON.parse(r.asset));
-      const prices = ctx.q.only==='assets' ? new Map() : await quotes(ctx,assets);
+      const [prices] = await Promise.all([ctx.q.only==='assets' ? new Map() : quotes(ctx,assets),fillImages(ctx.cg,assets)]);
       return {assets,items:assets.map(asset=>({asset,priceUsd:null,...prices.get(key(asset))}))};
     }
     return;
@@ -296,7 +409,8 @@ export async function handle(ctx) {
     if (db.prepare('SELECT count(*) AS n FROM daily_assets WHERE device=? AND key!=?').get(device,k).n>=100)
       fail(409,'Remove a saved asset before adding more.');
     db.prepare(`INSERT INTO daily_assets(device,key,asset,${field}) VALUES(?,?,?,?)
-      ON CONFLICT(device,key) DO UPDATE SET asset=excluded.asset,${field}=excluded.${field}`)
+      ON CONFLICT(device,key) DO UPDATE SET asset=excluded.asset,${field}=excluded.${field}
+      WHERE asset IS NOT excluded.asset OR ${field} IS NOT excluded.${field}`)
       .run(device,k,JSON.stringify(asset),value);
     db.prepare('DELETE FROM daily_assets WHERE device=? AND key=? AND watched=0 AND quantity IS NULL').run(device,k);
     return {ok:true};
@@ -306,7 +420,7 @@ export async function handle(ctx) {
       if(b.address==='')db.prepare('DELETE FROM daily_evm WHERE device=?').run(device);
       else {
         if(typeof b.address!=='string'||!/^0x[0-9a-fA-F]{40}$/.test(b.address))fail(400,'Enter an EVM public address.');
-        db.prepare('INSERT OR REPLACE INTO daily_evm VALUES(?,?)').run(device,b.address.toLowerCase());
+        db.prepare('INSERT INTO daily_evm VALUES(?,?) ON CONFLICT(device) DO UPDATE SET address=excluded.address WHERE address<>excluded.address').run(device,b.address.toLowerCase());
       }
       return {ok:true};
     }
@@ -314,7 +428,7 @@ export async function handle(ctx) {
     if (b.address==='') db.prepare('DELETE FROM daily_wallet WHERE device=?').run(device);
     else {
       if (typeof b.address!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(b.address)) fail(400,'Enter a Solana public address.');
-      db.prepare('INSERT OR REPLACE INTO daily_wallet VALUES(?,?)').run(device,b.address);
+      db.prepare('INSERT INTO daily_wallet VALUES(?,?) ON CONFLICT(device) DO UPDATE SET address=excluded.address WHERE address<>excluded.address').run(device,b.address);
     }
     return {ok:true};
   }
@@ -325,16 +439,22 @@ export async function handle(ctx) {
     if (b.id && b.remove===true) {
       db.prepare('DELETE FROM daily_alert WHERE id=? AND device=?').run(b.id,device);
     } else if (b.id && typeof b.active==='boolean') {
-      db.prepare('UPDATE daily_alert SET active=?,revision=revision+1 WHERE id=? AND device=?').run(+b.active,b.id,device);
+      db.prepare('UPDATE daily_alert SET active=?,revision=revision+1 WHERE id=? AND device=? AND active<>?').run(+b.active,b.id,device,+b.active);
     } else {
       if (!['above','below'].includes(b.direction) || typeof b.target!=='number' || !(b.target>0 && b.target<1e30))
         fail(400,'Choose a threshold and a positive USD price.');
+      const asset=b.id?JSON.parse(rows.find(r=>r.id===b.id).asset):validateAsset(b.asset,fail)
+      const match=rows.find(r=>key(JSON.parse(r.asset))===key(asset)&&r.direction===b.direction&&r.target===b.target)
+      if(match){
+        if(b.id&&b.id!==match.id)fail(409,'This price alert already exists.')
+        if(!match.active)db.prepare('UPDATE daily_alert SET active=1,revision=revision+1 WHERE id=? AND device=?').run(match.id,device)
+        return {...alerts(ctx),existing:true}
+      }
       if (b.id) {
         db.prepare('UPDATE daily_alert SET direction=?,target=?,inside=0,active=1,last=NULL,checked=NULL,revision=revision+1 WHERE device=? AND id=?')
           .run(b.direction,b.target,device,b.id);
       } else {
         if (rows.length>=30) fail(409,'Remove a rule before adding more.');
-        const asset = validateAsset(b.asset,fail);
         db.prepare('INSERT INTO daily_alert(device,id,asset,direction,target,active) VALUES(?,?,?,?,?,1)')
           .run(device,randomUUID(),JSON.stringify(asset),b.direction,b.target);
       }

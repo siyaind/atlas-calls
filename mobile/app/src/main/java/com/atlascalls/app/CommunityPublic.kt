@@ -44,7 +44,7 @@ private fun CallerRow(p:JSONObject,account:String,busy:Boolean,detail:Boolean,
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Text(rank+"  ·  "+p.metric("reputation"),color=Mint,fontWeight=FontWeight.Bold)
-            Caption(p.metric("accuracy","%")+"  ·  "+p.getInt("scored")+" scored")
+            Caption("All calls · "+p.metric("accuracy","%")+"  ·  "+p.getInt("scored")+" scored")
         }
         val shared=p.optInt("sharedMarkets")
         if(shared>0) Caption("Shared markets · $shared")
@@ -146,7 +146,7 @@ internal fun PublicCallers(app:Atlas) {
                             }
                         }
                     }
-                    if(mode=="Leaderboard") item { Caption("Risk-adjusted score  ·  1h calls") }
+                    if(mode=="Leaderboard") item { Caption("Rank · 1h vs SOL · SOL vs USD") }
                     if(mode=="Following") {
                         val people=board.filter{it.getBoolean("following")}
                         if(people.isNotEmpty())item {
@@ -165,6 +165,9 @@ internal fun PublicCallers(app:Atlas) {
                         mode=="Leaderboard" -> "No public profiles"
                         else -> "No recent activity"
                     })
+                    if(selected==null) {
+                        TextButton(onClick={app.tab("calls")}){Text("Open my calls")}
+                    }
                 }
                 items(rows,key={it.optString("id").ifBlank{it.getString("wallet")}}){ row ->
                     val address=row.getString("wallet")

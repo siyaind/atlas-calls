@@ -1,99 +1,97 @@
 # Atlas Calls
 
-Local Android app for researching crypto and tokenized assets, tracking one-hour paper decisions and comparing Solana swap routes.
+**Which token tips were worth following?** Share a screenshot from a chat, identify the asset and record a forecast with your Solana wallet. When the call closes, see how the token performed against SOL or USD and which sources earned your trust.
 
-## Run locally on Windows
+[**Download the Android APK**](https://atlascalls.xyz/Atlas-Calls.apk) · [Website](https://atlascalls.xyz/) · [APK checksum](https://atlascalls.xyz/apk.sha256) · [Judge walkthrough](docs/submission.md)
 
-The Android client uses a loopback connection forwarded over ADB. Leave the computer running and keep the device connected. No remote deployment is required.
+**Android 1.7.0 · Build 12 · Kotlin and Jetpack Compose · Android 8+**
 
-1. Use Node.js 24, npm, JDK 21, Android SDK 37 with platform tools, and Android 8 or newer. The project uses the Gradle wrapper. Configure the SDK in mobile/local.properties or ANDROID_HOME.
-2. Use the existing backend/.env. On a fresh checkout copy [the example](backend/.env.example) to that path first. Leave PORT at 8787. The launcher installs the locked backend dependencies and downloads the checksum-verified MiniLM model if absent.
-3. Start a local Android emulator or authorize USB debugging on a phone. Run the following commands from this folder in PowerShell. With more than one device, append `-Serial <device-id>` to select one.
+This is the source version. The APK and checksum links point to the latest published build. Check **Settings** for the installed version.
+
+| Find the asset | Read the market | Record the call |
+| :---: | :---: | :---: |
+| <img src="docs/screens/today-1.7.png" width="245" alt="Today with Scan, wallet tracking and a historical replay"> | <img src="docs/screens/asset-1.7.png" width="245" alt="Solana chart with timestamped price and tested resistance"> | <img src="docs/screens/call-1.7.png" width="245" alt="Paper call editor with duration, benchmark and source"> |
+
+Android 1.7.0 captures in system light and manual dark mode, with historical prices from [CoinGecko API](https://www.coingecko.com/en/api). Version 1.7 uses explicit directions such as **Beat SOL** and **Trail SOL** in the call editor.
+
+## Try it in three minutes
+
+1. **Replay a completed hour.** On a fresh install, open **Calls → Replay the last priced hour**. A replay uses historical price observations and stays outside the signed record. No wallet or balance is needed.
+2. **Check a tip.** Share a screenshot containing **Bitcoin $BTC** into Atlas. Review the extracted text before sending it for matching. Confirm the asset, especially if multiple tokens use the same ticker.
+3. **Make a paper decision.** From **Calls → New call**, select Bitcoin, a duration of 1h, 4h or 24h, and a benchmark. Choose a direction. Optionally add a private source label and reason.
+4. **Connect and sign.** Use a compatible Android wallet or Seeker wallet. Review the authentication message and the separate forecast message. Stop if the wallet reports an identity warning or asks for a transfer. See [wallet testing](docs/android-wallet-test.md).
+5. **Check the result later.** Open the review notification or return to Calls. A signed decision needs the full chosen interval to elapse. The result shows the two returns and observation times. Missing reliable prices leave the call unscored.
+
+A token that fell 3% while SOL fell 1% trailed SOL by two percentage points. **Trail SOL** was correct in this example. Ties, missing prices and replays do not count toward the hit rate. A paper decision moves no funds.
+
+## How CoinGecko API is used
+
+[CoinGecko API](https://www.coingecko.com/en/api) supplies the market data behind the decision journal. The Android client talks to the Atlas backend, which holds the provider credentials.
+
+| Step | What the data does |
+| --- | --- |
+| Identify | [Search and scan](backend/research.mjs) match reviewed text against asset directories, market listings and onchain contracts. [Megafilter](backend/discovery.mjs) screens coins and pools when the configured plan supports it. |
+| Evaluate | [Price history](backend/data.mjs) and [market levels](backend/levels.mjs) power charts, returns and tested price ranges. The app distinguishes recent streaming observations from snapshots. |
+| Settle | [Call scoring](backend/calls.mjs) stores the reference quote. At review it requests historical market-chart or pool OHLCV data near the deadline. Onchain calls retain the selected pool. Prices outside the ten-minute tolerance stay unscored. |
+| Follow up | [Today](backend/personal.mjs), [notifications](docs/notifications.md) and [home-screen widgets](docs/android-widgets.md) bring the results, watchlists and tracked markets back to the phone. |
+
+## How Solana Mobile is used
+
+The project started from Solana Mobile's [Kotlin Compose Minimal template](https://templates.solanamobile.com/), identified in [the original scaffold metadata](mobile/package.json). The Android client uses [Mobile Wallet Adapter](mobile/app/src/main/java/com/atlascalls/app/AndroidWallet.kt) and [Seeker Connect](mobile/app/src/main/java/com/atlascalls/app/Wallet.kt). The wallet signs a one-time login challenge and a separate paper forecast. Atlas verifies both Ed25519 signatures, binds the challenge to the installation and wallet, and stores the decision off-chain. The server computes the outcome. The private journal notes stay outside the shared proof.
+
+**Swap execution is separate and optional.** [Smart Swap](docs/swap.md) compares the routes returned by Jupiter, Raydium and eligible Orca pools, plus an optional 50/50 split. Atlas quotes include a 0.10% fee. Execution requires a configured fee recipient, a supported pair, a passing mainnet simulation and explicit wallet approval. Preview quotes demonstrate pricing only. A funded mainnet swap and fee settlement remain unverified.
+
+## What was built during the hackathon
+
+The [first public source snapshot](https://github.com/siyaind/atlas-calls/commit/445d2ae39c27fbc1d7ca45a64fc267ff54024516) is dated 14 December 2026. The work for the [Long Tail Seeker track](https://superteam.fun/earn/listing/long-tail-seeker-mobile-apps-with-coingecko-data) connects Android sharing and on-device OCR to CoinGecko research, wallet-signed forecasts, delayed scoring, private source records and home-screen follow-up. The 1.7 changes include a replay on the empty Calls screen, clearer signing terms, outcome reminders, wallet-scoped swap receipts on the device and appearance controls. See the [walkthrough, recording plan and open checks](docs/submission.md).
+
+## Run from source
+
+Use Node.js 24, npm, JDK 21, Android SDK 37 with platform tools, and an Android 8+ device or emulator. Set `ANDROID_HOME` or configure `mobile/local.properties`. The Gradle wrapper is included. Use a separate emulator for debug builds because the release and debug apps have different signing certificates.
+
+### Windows PowerShell
+
+From the repository root, create a local configuration only if one does not already exist.
 
 ```powershell
-# Build and install on first use
+if (!(Test-Path -LiteralPath backend/.env)) {
+    Copy-Item -LiteralPath backend/.env.example -Destination backend/.env
+}
+```
+
+Set `COINGECKO_API_KEY` and `COINGECKO_PLAN` in [the backend configuration](backend/.env.example). Use `demo` for a Demo key and `pro` for a paid key. Leave `PORT=8787` and `ATLAS_ENABLE_SWAPS=false` for local testing. Some endpoints require higher plan access. Keep secrets and signing keys outside Git and the APK.
+
+```powershell
 .\Start-Atlas.ps1 -Build -Install
-
-# Reconnect after plugging the device back in
-.\Start-Atlas.ps1
-
-# Reinstall the last local build
-.\Start-Atlas.ps1 -Install
-
-# Reload changed backend credentials without launching Android
-.\Start-Atlas.ps1 -Restart -BackendOnly
 ```
 
-The build creates `dist/Atlas-Calls-debug.apk` locally. This debug build expects a trusted development computer. Android stores an installation identifier and temporary camera captures. The local SQLite file in backend/local holds device records, call history, wallet relationships, invitations and portfolio data. Restrict access to this directory. The service binds to 127.0.0.1 only. Logs and the local process ID are under backend/local. The health check is [available locally](http://127.0.0.1:8787/health).
+The launcher builds `dist/Atlas-Calls-debug.apk`, installs backend dependencies, attempts to load the optional MiniLM model, starts the local service and forwards port 8787 over ADB. Keep the computer connected. With multiple devices, append `-Serial <device-id>`. Run `.\Start-Atlas.ps1` to reconnect or `.\Start-Atlas.ps1 -Restart -BackendOnly` to reload server settings.
 
-## Feature guides
+### Manual setup and verification
 
-- [Portfolio history and supported networks](docs/portfolio.md)
-- [Whale alerts, liquidation activity, sentiment and research](docs/intelligence.md)
-- [Underlying assets, reference prices, distributions and correlations](docs/rwa.md)
-- [Public profiles, private circles and reputation](docs/community.md)
-- [Exchanges, yield, risk models and CSV records](docs/finance.md)
-- [Route comparisons, fees, orders and bridge quotes](docs/swap.md)
-- [Local verification, screenshots and outstanding checks](docs/verification.md)
+With the same environment file and SDK, install both dependency sets, run the offline tests and start the backend.
 
-## Product guide
-
-| Area | How to use it |
-| --- | --- |
-| Today | View global market cap, volume, BTC dominance, sentiment, movers among the displayed market leaders and RWA quotes. Select a row to open its market page. |
-| Search | Enter a name, ticker, CoinGecko ID or contract. Search combines the CoinGecko coin and RWA directories with search and on-chain pool results. Use More results to continue. Confirm the network and contract when symbols collide. |
-| Scan to Know | Use Camera, Files or Link. The Files action accepts photos and PDFs. Android sharing accepts text, images and PDFs. Shared links require confirmation. Bundled ML Kit recognizes Latin text locally. The app sends up to 12,000 characters to the local server. Names, ticker signals and explicit cashtags are matched against the catalog. Selected addresses and unresolved cashtags can be queried with CoinGecko. The original image stays on the phone. |
-| Overview | Hold or slide across the chart to inspect historical prices. Switch chart periods, watch an asset, open research, compare RWA issuers, start a paper call or open a supported Solana swap. A missing metric means the source did not supply usable data. |
-| Calls | Connect through a compatible Solana Mobile Wallet Adapter wallet and sign the login challenge. Follow predicts outperformance against SOL, Pass predicts underperformance. SOL uses USD as its benchmark. Review and sign the paper decision. The server checks due calls every minute for 24 hours. Opening Calls retries unpriced outcomes. Ties and unavailable data do not count toward accuracy. Replay checks a past period without adding a record. |
-| Markets, portfolio and alerts | Browse markets and watchlists. Track manual holdings and one Solana address and one EVM address. Set price rules and allow notifications for background alerts. Android schedules periodic work at roughly 15-minute intervals and may delay it. The backend connection must be available. |
-| Intelligence | Open an asset's perpetuals, funding, open interest, holder breakdown and tracked wallet activity. Research summarizes observed figures. Ask a question or a follow-up in Research. Local retrieval and the optional external model use the observed metrics. Holder size alone does not establish trading skill. |
-| Real-world assets | Compare tokenized prices across issuers, check supported reference prices and upcoming earnings, and inspect portfolio exposure. Reference prices can be delayed or from a closed market. Review the source and timestamp. |
-| Circles | Browse opt-in public call records, follow callers and review rankings. Create a private group or join with a single-use invitation. Members on the same backend can opt in to sharing future paper records. View signed-call results and personal Follow and Pass statistics. Verification proves control of the signing wallet. |
-| Risk and yield | Explore and save yield pools, review concentrations and stress scenarios, import balances, or sync read-only Kraken, Binance, Coinbase or OKX accounts. CSV uses one positive quantity per unique CoinGecko ID, up to 100 positions. Yield tracking does not move funds. |
-
-Example CSV
-
-```csv
-id,quantity
-bitcoin,0.005
-solana,2
+```sh
+npm ci --ignore-scripts --prefix backend
+npm ci --ignore-scripts --prefix backend/swap-lib
+node --test "backend/*.test.mjs"
+node backend/server.mjs
 ```
 
-## Live prices, discovery and reading
+In a second terminal, verify [local health](http://127.0.0.1:8787/health) and install the debug build.
 
-Overview subscribes to CoinGecko [coin prices](https://docs.coingecko.com/websocket/cgsimpleprice) or [on-chain token prices](https://docs.coingecko.com/websocket/onchainsimpletokenprice) while visible. A foreground client receives ticks from the local backend. Inactive connections expire. The Snapshot label identifies REST data, including RWA prices. The chart cursor shows local time and the move since the first plotted value.
+```sh
+adb reverse tcp:8787 tcp:8787
+cd mobile
+./gradlew :app:testDebugUnitTest :app:installDebug
+adb shell am start -n com.atlascalls.app/.MainActivity
+```
 
-Markets → For you compares seven-day hourly log returns for saved or manually held coins with a set of market leaders. The displayed r is the Pearson correlation. The view falls back to trending or related RWA discovery without usable coin history. Differences in sample times can affect the result.
+Use `gradlew.bat` on Windows. Run `node backend/install-model.mjs` from the repository root for optional checksum-verified [MiniLM](https://huggingface.co/Xenova/all-MiniLM-L6-v2) retrieval. Without the model, text ranking falls back to keyword matching. Provider checks via `node backend/live-check.mjs` consume API credits.
 
-Scan processes up to eight PDF pages and 12,000 characters. Use a public HTTPS link to extract readable text from a static webpage. Sites may block access or require scripts. Scans do not submit passwords or cookies. Link requests are limited to public IPv4 destinations. Uploaded files remain on Android. Read brief ranks passages locally. Send to AI explicitly submits the article and question to your configured provider when available. Avoid sharing private documents.
+## Data, limits and further reading
 
-The local service uses a [MiniLM sentence embedding model](https://huggingface.co/Xenova/all-MiniLM-L6-v2) under Apache 2.0. Run `node backend/install-model.mjs` to restore verified weights and the vocabulary. This model retrieves relevant passages and market facts. Unavailable models fall back to lexical ranking. External generative answers use the AI configuration below. Asset research can use four prior turns and current aggregate observations. Clear removes the active conversation from view.
-
-## Smart Swap
-
-Select the input and output mints, amount, slippage and routing mode. Best quote prioritizes simulated routes when available, then compares output, minimum and hop count. Jupiter and Raydium can use overlapping liquidity. Quotes are time-limited and a comparison covers only the routes that responded.
-
-Adaptive uses a local nearest-neighbor model. It estimates output shortfall from past successful simulations on the same pair and venue, using order size, impact and hops. It stores one observation per venue and pair per minute for up to seven days. Both venues need at least five comparable observations. Until then, the app uses best quote. The estimate is bounded by the quoted minimum and quoted output. The comparison discloses any difference below the top quote. This is experimental and has no live fill record. Language model output cannot select, sign or submit a transaction.
-
-Atlas charges 10 basis points (0.10%), rounded down to whole atomic units. A 10 USDC input routes 9.99 USDC and charges 0.01 USDC. For other inputs sold into SOL or USDC, Atlas can take the fee in the output asset based on the gross quote. See the [fee table](docs/swap.md) for the exact rule. Network fees and account deposits are separate. The recipient must have an associated token account for any SPL fee asset.
-
-An executable quote requires enabled swaps, a valid fee recipient, a connected wallet, a mainnet RPC and a passing wallet simulation. Execution is limited to supported single-transaction native SOL and standard SPL routes. Token-2022 is preview-only. The server checks balances, fee, minimum output and transaction size. The client displays a review before asking the wallet to sign. The server verifies the exact message and payer signature before submission. A submitted transaction can still fail. Check the signature in the explorer before taking further action on uncertain status.
-
-## Integrations and privacy
-
-| Server-only setting | Purpose |
-| --- | --- |
-| COINGECKO_API_KEY and COINGECKO_PLAN | CoinGecko market data, history, on-chain markets, wallets, derivatives and RWAs. Set the plan to demo for a Demo key. The available history, networks, plan limits and pool coverage vary. |
-| SOLANA_RPC_URL, JUPITER_API_KEY, ATLAS_ENABLE_SWAPS and ATLAS_FEE_WALLET | Mainnet RPC, Jupiter build API, execution switch and recipient. Raydium provides the second route source. Set the switch to false for preview-only operation. |
-| AI_BASE_URL, AI_MODEL and optional AI_API_KEY | OpenAI-compatible chat completions endpoint. A configured endpoint receives research questions with aggregate data or numeric route comparisons. The local fallback produces metric summaries and route explanations. See the other integrations in [the exchange guide](docs/finance.md). |
-| FINNHUB_API_KEY | Optional earnings calendar. Supported reference prices use Gold API and Yahoo Finance chart data. The latter is unofficial and availability varies. |
-| DEFILLAMA_API_KEY | Optional paid yield feed. The public DeFiLlama feed works without a key. |
-| KRAKEN_API_KEY, KRAKEN_API_SECRET and KRAKEN_OWNER_WALLET | Optional private balance sync for the matching signed-in wallet. Use a key restricted to balance queries. CSV imports are independent. |
-
-Keep private keys and seed phrases out of the project. The app uses Seeker Connect with in-memory wallet authorization. A cold app start requires a fresh connection. The local identity atlas-calls.localhost has no published Android Digital Asset Links. Treat this as a development build. Before public distribution, verify the domain and release signing, review the swap implementation independently, and secure any remote service and user data.
-
-## Verification
-
-Run `node --test backend/*.test.mjs` for the offline test suite. Test fixtures use ephemeral keys and mocked providers. The local model test runs if weights are installed. Run `node backend/live-check.mjs` for the network suite, which uses provider credits. For live checks use the app's market and quote views. A wallet signature on a paper decision does not transfer assets. A mainnet swap is a separate action.
-
-See [the local verification notes](docs/verification.md) for the tested paths and limitations.
+- The debug backend binds to loopback. Protect `backend/local/` because its SQLite database holds personal records. See [installation data and erasure](docs/installation.md) and [production packaging](docs/vercel-release.md).
+- Scheduled checks depend on network access and Android power settings. Remote push requires separate Firebase configuration. [Notification delivery](docs/notifications.md) explains the differences.
+- [Ask Atlas](docs/ask-atlas.md) covers deterministic market queries. [Market intelligence](docs/intelligence.md), [tokenized assets](docs/rwa.md), [portfolio](docs/portfolio.md), [risk and yield](docs/finance.md) and [circles](docs/community.md) describe optional features and their data sources.
+- [Earlier verification notes](docs/verification.md) document the tested build and limitations. The [release checklist](docs/submission.md#release-and-submission-checks) tracks remaining evidence, including the public demo and clean wallet retest.

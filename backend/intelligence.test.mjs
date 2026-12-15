@@ -45,6 +45,31 @@ test('Long-tail tokens have holder and trader views without a coin ID',async()=>
  assert.equal(r.holderCount,12)
  assert.deepEqual((await run('perps',input)).contracts,[])
 })
+test('Wallet tracker validates chains and preserves balances if trade history fails',async()=>{
+ const run=setup({cg:async p=>p.endsWith('/balances')?{data:{attributes:{balances:[
+  {network:'solana',token_type:'native',balance:'2',price_usd:'123',symbol:'SOL'},
+  {network:'solana',address:'unpriced',balance:'9',symbol:'TEST'}
+ ],total_holdings:2}}}:unavailable()})
+ const w={network:'solana',address:'11111111111111111111111111111112'}
+ await assert.rejects(run('watch',{...w,active:true,address:'111111111111111111111111111111111'}),{status:400})
+ await assert.rejects(run('watch',{...w,active:true,network:'eth'}),{status:400})
+ await run('watch',{...w,active:true})
+ const r=await run('wallet',w)
+ assert.equal(r.totalUsd,246)
+ assert.equal(r.partial,true)
+ assert.equal(r.tradesAvailable,false)
+ assert.equal(r.holdings[0].asset.id,'solana')
+ assert.equal(r.holdings[1].valueUsd,null)
+})
+test('Unavailable wallet balances remain unknown when trade history is empty',async()=>{
+ const run=setup({cg:async p=>p.endsWith('/trades')?{data:[]}:unavailable()})
+ const w={network:'base',address:'0x'+'a'.repeat(40)}
+ await run('watch',{...w,active:true})
+ const r=await run('wallet',w)
+ assert.equal(r.balancesAvailable,false)
+ assert.equal(r.totalUsd,null)
+ assert.equal(r.tradesAvailable,true)
+})
 test('Private wallet list is device-scoped, supports follow, query and remove',async()=>{
  const run=setup({cg:async p=>p.endsWith('/pnl')?{data:{attributes:{total_realized_pnl_usd:98}}}:{data:[]}})
  const w={network:'solana',address:'So11111111111111111111111111111111111111112'}
