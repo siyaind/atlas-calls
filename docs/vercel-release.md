@@ -2,6 +2,10 @@
 
 The Android release uses https://atlascalls.xyz/api. Debug builds use the local API. A clean repository checkout contains source and public verification metadata. Release signing material, APKs, private environment values and model weights are separate.
 
+## Version 1.7.1
+
+Build 13 adds Android wallet delivery for standard swaps, specific adapter errors and read-only receipt recovery at `POST /swap/reconcile`. Keep this endpoint available for pending receipts. Jito, scheduled orders and Seeker retain the previous submission path. Regression checks cover message and payer matching, missing responses, failed transactions and invalid IDs. The downloaded package should match SHA-256 `74F891F4C4807639BD58DCF0318B77503BC5EFFF5EAB89D7E7F83F4F392E83EA`. A funded Solflare approval and settlement remain unverified.
+
 ## Version 1.7.0
 
 Production validation on 15 December 2026 covered 144 backend tests, 18 Android unit tests, release lint and 12 Android instrumentation tests including the live scanner, widget feeds and widget host. The downloaded APK matched SHA-256 `D626561853EFDA109ECC18EAE3EF4F1F2A60C992CDC75F06FE08791A1D61761E`. On an isolated emulator, Solana Mobile Fake Wallet verified the domain and the sign-in message succeeded. A separate declined connection kept the current analysis open. No transaction was signed or submitted. Both SOL and USDC input quotes were previews. Firebase push was disabled.

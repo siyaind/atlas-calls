@@ -26,6 +26,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex')
 const stateless=new Set(['/health','/today','/research','/search','/markets','/ticks','/scan','/article','/brief','/rwa','/rwa/history','/swap/assets','/swap/bridge','/swap/mint','/calls/replay'])
 stateless.add('/discover')
 stateless.add('/swap/status')
+stateless.add('/swap/reconcile')
 stateless.add('/notifications/config')
 stateless.add('/intelligence/unlocks')
 const counts=new Map()
@@ -48,7 +49,7 @@ export default async function handler(req,res){
   delete q.atlasroute
   const method=req.method
   if(!['GET','POST'].includes(method)||req.headers.origin&&!['https://atlascalls.xyz','https://atlas-calls-two.vercel.app'].includes(req.headers.origin))fail(403,'Unsupported request')
-  if(path==='/health')return res.json({ok:true,build:2,release:'1.7.0',androidBuild:12,modules:modules.length,market:!!process.env.COINGECKO_API_KEY,storage:!!process.env.BLOB_READ_WRITE_TOKEN})
+  if(path==='/health')return res.json({ok:true,build:2,release:'1.7.1',androidBuild:13,modules:modules.length,market:!!process.env.COINGECKO_API_KEY,storage:!!process.env.BLOB_READ_WRITE_TOKEN})
   if(path==='/icon'){
    const icon=await thumbnail(q.url).catch(()=>null)
    if(!icon)fail(404,'Image unavailable')

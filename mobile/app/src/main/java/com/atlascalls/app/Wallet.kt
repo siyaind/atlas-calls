@@ -20,6 +20,7 @@ import org.json.JSONObject
 class Wallet(private val activity: ComponentActivity) {
     private val androidWallet=AndroidWallet(activity)
     private var useAndroid=false
+    internal val usesAndroid get()=useAndroid
     internal var chooser by mutableStateOf<CompletableDeferred<Boolean?>?>(null)
         private set
     val dialogs = SeekerConnectDialogState()
@@ -107,6 +108,19 @@ class Wallet(private val activity: ComponentActivity) {
             "Transaction changed during signing"
         }
         Base64.encodeToString(signed, Base64.NO_WRAP)
+    }
+
+    suspend fun sendThroughWallet(owner:String,tx:ByteArray,expires:Long,beforeSend:suspend ()->Unit):ByteArray=exclusive {
+        val active=generation
+        check(useAndroid&&session.isNotBlank()&&owner==address){"Reconnect wallet"}
+        activity.withWalletHandoff(true){
+            androidWallet.send(owner,tx,expires){
+                check(active==generation&&owner==address){"Wallet changed"}
+                beforeSend()
+                check(active==generation&&owner==address){"Wallet changed"}
+                check(System.currentTimeMillis()<expires){"Quote expired"}
+            }
+        }
     }
 
     fun expire(){clearPortfolioCache(activity);generation++;address="";session=""}

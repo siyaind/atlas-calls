@@ -62,9 +62,25 @@ internal fun swapSignature(bytes: ByteArray): String {
 }
 
 // Store only the displayed receipt, never a signed payload, quote token or session.
-// Every network submission has a durable signature first, even on process death.
+// Wallet submissions persist a hash before the handoff and are only matched
+// to receipts for the exact reviewed message and payer.
+internal fun walletSwapDigest(tx:ByteArray,wallet:String):String{
+    require(tx.size in 135..1232 && tx[0].toInt()==1 && (1..64).all{tx[it].toInt()==0}){"Invalid swap"}
+    // One unsigned v0 transaction. Its first static key must be the payer.
+    require(tx[65].toInt()==-128 && tx[66].toInt()==1 && tx[69].toInt() in 1..127 &&
+        walletAddress(tx.copyOfRange(70,102))==wallet){"Swap payer mismatch"}
+    return java.security.MessageDigest.getInstance("SHA-256").digest(tx.copyOfRange(65,tx.size))
+        .joinToString(""){"%02x".format(Locale.ROOT,it.toInt() and 255)}
+}
+internal fun returnedSignature(id:ByteArray):String{
+    require(id.size==64){"Invalid wallet receipt"}
+    return swapSignature(byteArrayOf(1)+id+byteArrayOf(0))
+}
+
 private object SwapReceipts {
     private val signaturePattern=Regex("[1-9A-HJ-NP-Za-km-z]{64,88}")
+    private val handoffPattern=Regex("wallet-[0-9a-f]{64}")
+    private fun validId(id:String)=signaturePattern.matches(id)||handoffPattern.matches(id)
     private val terminal=setOf("Confirmed","Failed")
     fun pending(row:JSONObject)=row.optString("status") !in terminal
     fun needsCheck(row:JSONObject)=pending(row)||row.isNull("networkSOL")||
@@ -73,18 +89,24 @@ private object SwapReceipts {
     @Synchronized fun read(c:Context,wallet:String):List<JSONObject>{
         if(wallet.isBlank())return emptyList()
         val raw=c.getSharedPreferences("swap_receipts",Context.MODE_PRIVATE).getString(wallet,"[]")
-        return JSONArray(raw?:"[]").objects().filter{signaturePattern.matches(it.optString("signature"))}
+        return JSONArray(raw?:"[]").objects().filter{validId(it.optString("signature"))}
     }
     @Synchronized fun update(c:Context,wallet:String,rows:List<JSONObject>):List<JSONObject>{
         require(wallet.isNotBlank())
         val byId=read(c,wallet).associateBy{it.getString("signature")}.toMutableMap()
         rows.forEach{row->
             val id=row.getString("signature")
-            require(signaturePattern.matches(id))
+            require(validId(id))
+            if(signaturePattern.matches(id)&&handoffPattern.matches(row.optString("resolves"))){
+                byId.remove(row.getString("resolves"))
+            }
             val old=byId[id]
             if(old==null)byId[id]=row
             else {
-                if(pending(old))old.put("status",row.getString("status"))
+                if(pending(old)){
+                    old.put("status",row.getString("status"))
+                    if(signaturePattern.matches(row.optString("candidate")))old.put("candidate",row.getString("candidate"))
+                }
                 if(old.getString("status")==row.getString("status")){
                     for(k in listOf("networkSOL","received","depositSOL"))if(!row.isNull(k))old.put(k,row.getString(k))
                 }
@@ -99,7 +121,20 @@ private object SwapReceipts {
     suspend fun reconcile(c:Context,wallet:String):List<JSONObject>{
         val stored=withContext(Dispatchers.IO){read(c,wallet)}
         var latest=stored
-        for(rows in stored.filter{needsCheck(it)}.chunked(5)){
+        for(row in stored.filter{handoffPattern.matches(it.getString("signature"))}.take(3)){
+            val id=row.getString("signature")
+            val digest=id.removePrefix("wallet-")
+            val body=JSONObject().put("wallet",wallet).put("digest",digest)
+                .put("signature",row.optString("candidate")).put("outputMint",row.getString("outputMint"))
+            val resolved=request("/swap/reconcile",body)
+            if(resolved.optString("status") !in setOf("Confirmed","Failed"))continue
+            check(resolved.optString("digest")==digest && signaturePattern.matches(resolved.optString("signature"))){"Receipt mismatch"}
+            val merged=JSONObject(row.toString()).put("resolves",id)
+            for(key in listOf("signature","status","received","networkSOL","depositSOL"))
+                if(!resolved.isNull(key))merged.put(key,resolved.getString(key))
+            latest=withContext(Dispatchers.IO){update(c,wallet,listOf(merged))}
+        }
+        for(rows in stored.filter{signaturePattern.matches(it.getString("signature"))&&needsCheck(it)}.chunked(5)){
             val ids=rows.map{it.getString("signature")}
             val mints=rows.map{it.getString("outputMint")}
             val body=JSONObject().put("signatures",JSONArray(ids)).put("outputMints",JSONArray(mints))
@@ -195,8 +230,9 @@ fun SwapScreen(app: Atlas) {
     var checking by remember(wallet) { mutableStateOf(false) }
     var readiness by remember(session,pay,receive) { mutableStateOf<JSONObject?>(null) }
     var checkingPair by remember(session,pay,receive) { mutableStateOf(false) }
-    LaunchedEffect(wallet,refreshReceipts,busy=="Submitting"){
-        if(wallet.isBlank()||busy=="Submitting")return@LaunchedEffect
+    val handingOff=busy=="Submitting"||busy=="Awaiting wallet"
+    LaunchedEffect(wallet,refreshReceipts,handingOff){
+        if(wallet.isBlank()||handingOff)return@LaunchedEffect
         try{
             receipts=withContext(Dispatchers.IO){SwapReceipts.read(app.activity,wallet)}
             for(wait in listOf(0L,5_000L,15_000L,30_000L,60_000L,90_000L)){
@@ -288,6 +324,7 @@ fun SwapScreen(app: Atlas) {
     val best = routes.firstOrNull()
     val idle = busy.isEmpty()
     val unresolved=receipts.find{SwapReceipts.pending(it)&&it.optString("inputMint")==pay&&it.optString("outputMint")==receive}
+    val walletDelivery=walletSends(app.wallet.usesAndroid,privateRelay,plan!=null)
     var acknowledged by remember(unresolved,quote){mutableStateOf(false)}
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -345,7 +382,12 @@ fun SwapScreen(app: Atlas) {
                             if(state!="Failed")Caption(if(result.isNull("depositSOL"))"Quoted deposit · "+result.optString("quotedRent")+" SOL"
                                 else "Account deposit · "+result.getString("depositSOL")+" SOL")
                         }
-                        TextButton(onClick={uriHandler.openUri("https://explorer.solana.com/tx/$signature")}){
+                        if(signature.startsWith("wallet-")){
+                            val candidate=result.optString("candidate")
+                            TextButton(onClick={uriHandler.openUri(if(candidate.isBlank())"https://explorer.solana.com/address/$wallet" else "https://explorer.solana.com/tx/$candidate")}){
+                                Text(if(candidate.isBlank())"Wallet activity ↗" else "Check wallet transaction ↗",color=Mint)
+                            }
+                        }else TextButton(onClick={uriHandler.openUri("https://explorer.solana.com/tx/$signature")}){
                             Text("Explorer · "+shortMint(signature)+" ↗",color=Mint)
                         }
                     }
@@ -556,7 +598,7 @@ fun SwapScreen(app: Atlas) {
                 Text("Receive at least ${best.getString("minimum")} ${label(receive)}")
                 Text(if (receive == nativeSol) "Native SOL" else "Mint · $receive", fontSize = 12.sp)
                 Text("Via ${best.getString("provider")}  ·  ${bps/100.0}% slippage")
-                Text(if(q.getBoolean("privateRelay"))"Jito MEV relay" else "Standard RPC")
+                Text(when{q.getBoolean("privateRelay")->"Jito MEV relay";walletDelivery->"Your wallet signs and sends";else->"Standard RPC"})
                 Text("Atlas 0.10% included · "+q.getString("fee")+" "+feeSide)
                 if(q.optBoolean("feeOnOutput"))Caption("Fixed at 0.10% of quoted output")
                 Text("Fee recipient · " + q.getString("feeWallet"), fontSize = 12.sp)
@@ -575,21 +617,50 @@ fun SwapScreen(app: Atlas) {
                 runTask("Awaiting wallet") {
                     check(quote === q && wallet == app.wallet.address && session == app.wallet.session &&
                         System.currentTimeMillis() < q.getLong("expires")) { "Quote expired" }
-                    val tx = app.wallet.signTransaction(q.getString("transaction"))
-                    check(quote === q && wallet == app.wallet.address && session == app.wallet.session &&
-                        System.currentTimeMillis() < q.getLong("expires")) { "Quote expired" }
-                    val expected = swapSignature(android.util.Base64.decode(tx, android.util.Base64.DEFAULT))
-                    busy = "Submitting"
-                    quote = null
-                    plan=null
-                    val row=JSONObject().put("status","Submission uncertain").put("signature",expected)
-                        .put("at",System.currentTimeMillis())
+                    val row=JSONObject().put("at",System.currentTimeMillis())
                         .put("inputMint",pay).put("outputMint",receive).put("outputSymbol",label(receive))
                         .put("quotedGas",q.getString("gasSOL")).put("quotedRent",q.getString("rentSOL"))
                         .put("pair",q.getString("amount")+" "+label(pay)+" → "+label(receive))
                         .put("route",best.getString("provider"))
                         .put("fee",q.getString("fee")+" "+feeSide)
                         .put("minimum",best.getString("minimum")+" "+label(receive))
+                    if(walletDelivery){
+                        val bytes=android.util.Base64.decode(q.getString("transaction"),android.util.Base64.DEFAULT)
+                        val id="wallet-"+walletSwapDigest(bytes,wallet)
+                        row.put("signature",id).put("status","Wallet outcome unknown")
+                        // Invalidate the quote before handing it off. Never switch
+                        // to a second submission method when the wallet times out.
+                        quote=null
+                        try {
+                            val returned=app.wallet.sendThroughWallet(wallet,bytes,q.getLong("expires")){
+                                withContext(Dispatchers.IO){SwapReceipts.update(app.activity,wallet,listOf(row))}
+                            }
+                            val result=JSONObject(row.toString()).put("candidate",returnedSignature(returned))
+                                .put("status","Checking wallet transaction")
+                            withContext(Dispatchers.IO+kotlinx.coroutines.NonCancellable){
+                                SwapReceipts.update(app.activity,wallet,listOf(result))
+                            }
+                            amount=""
+                        }catch(e:CancellationException){throw e}
+                        catch(e:Exception){
+                            error=e.message?.take(120)?:"Wallet response unavailable"
+                            app.message(error)
+                        }finally{
+                            refreshReceipts++
+                        }
+                        expanded=false
+                        scroll.scrollTo(0)
+                        return@runTask
+                    }
+                    val tx = try{app.wallet.signTransaction(q.getString("transaction"))}
+                        catch(e:Exception){quote=null;throw e}
+                    check(quote === q && wallet == app.wallet.address && session == app.wallet.session &&
+                        System.currentTimeMillis() < q.getLong("expires")) { "Quote expired" }
+                    val expected = swapSignature(android.util.Base64.decode(tx, android.util.Base64.DEFAULT))
+                    busy = "Submitting"
+                    quote = null
+                    plan=null
+                    row.put("status","Submission uncertain").put("signature",expected)
                     receipts=withContext(Dispatchers.IO){SwapReceipts.update(app.activity,wallet,listOf(row))}
                     try {
                         check(session==app.wallet.session && wallet==app.wallet.address &&
@@ -604,7 +675,7 @@ fun SwapScreen(app: Atlas) {
                     amount=""
                     scroll.scrollTo(0)
                 }
-            }) { Text("Sign and submit") }
+            }) { Text(if(walletDelivery)"Approve in wallet" else "Sign and submit") }
         }, dismissButton = { TextButton(onClick = { review = false }) { Text("Cancel") } })
     }
 }

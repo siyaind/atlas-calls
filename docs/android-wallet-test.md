@@ -7,7 +7,13 @@ Use Atlas Calls 1.6 or later. For a normal Android phone, install a wallet from 
 3. When Atlas returns, check the shortened address in the top bar. Tap it to inspect the full public address and disconnect. Check that a cold restart requires a new login.
 4. Use **Today → Swap → Compare routes** to inspect SOL and USDC quotes. Check input, minimum output, fees, quote expiry and the reason for any preview restriction. Stop here for a zero-fund test.
 
-A live trade additionally depends on a configured fee recipient, a wallet with sign-only transaction support, sufficient funds, a fresh verified route and explicit review. The fee recipient and the user's test account serve different purposes. A wallet that supports login may still decline sign-only transaction requests. Never share recovery phrases or private keys.
+A live trade also depends on a configured fee recipient, sufficient funds, a fresh verified route and explicit review. The fee recipient and the user's test account serve different purposes. Never share recovery phrases or private keys.
+
+## Android wallet delivery in 1.7.1
+
+For ordinary swaps, the Android wallet signs and sends the transaction. The review sheet shows **Your wallet signs and sends** and **Approve in wallet**. Jito, scheduled orders and Seeker still require sign-only support. Check the delivery method on the review sheet.
+
+If approval returns no response, check the wallet activity and the receipt in Swap. The app searches for the reviewed message on Solana. A timeout can occur after submission. Do not approve a second trade until you have checked the first. Record the wallet version, approximate time, token pair, error and any public transaction ID when reporting a problem.
 
 ## Local development
 

@@ -4,7 +4,7 @@
 
 [**Download the Android APK**](https://atlascalls.xyz/Atlas-Calls.apk) · [Website](https://atlascalls.xyz/) · [APK checksum](https://atlascalls.xyz/apk.sha256) · [Judge walkthrough](docs/submission.md)
 
-**Android 1.7.0 · Build 12 · Kotlin and Jetpack Compose · Android 8+**
+**Android 1.7.1 · Build 13 · Kotlin and Jetpack Compose · Android 8+**
 
 This is the source version. The APK and checksum links point to the latest published build. Check **Settings** for the installed version.
 

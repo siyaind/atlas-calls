@@ -5,7 +5,7 @@ import {imageOf} from './images.mjs'
 export {init} from './route-model.mjs'
 // Only the backend calls the public routers. A user's signature is always required.
 import { createRequire } from 'node:module'
-import { createPublicKey, randomUUID, verify } from 'node:crypto'
+import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto'
 const require = createRequire(new URL('../package.json', import.meta.url))
 const { PublicKey, ComputeBudgetProgram, SystemProgram, VersionedTransaction, TransactionMessage,
   TransactionInstruction, AddressLookupTableAccount, Connection } = require('@solana/web3.js')
@@ -382,6 +382,35 @@ export async function receiptStatus({body,fail},connection=rpc()) {
   }))}
 }
 
+// Read-only recovery for MWA signAndSendTransactions. The wallet may have
+// published a transaction before the Android activity received its response.
+// Even a returned signature must match the exact reviewed message and payer.
+export async function reconcileWalletSwap({body,fail},connection=rpc()) {
+  const {wallet,digest,signature='',outputMint}=body
+  if(!validAddress(wallet)||!validAddress(outputMint)||
+      typeof digest!=='string'||!/^[0-9a-f]{64}$/.test(digest)||
+      (signature!==''&&!validSignature(signature)))fail(400,'Invalid wallet receipt')
+  const options={commitment:'confirmed',maxSupportedTransactionVersion:0}
+  const read=async id=>{
+    const tx=await connection.getTransaction(id,options)
+    const msg=tx?.transaction?.message
+    if(!tx?.meta||tx.transaction.signatures.length!==1||tx.transaction.signatures[0]!==id||
+        msg?.staticAccountKeys?.[0]?.toBase58()!==wallet||
+        createHash('sha256').update(msg.serialize()).digest('hex')!==digest)return null
+    return {digest,signature:id,status:tx.meta.err===null?'Confirmed':'Failed',...receiptAmounts(tx,id,outputMint)}
+  }
+  try {
+    if(signature)return await read(signature)??{status:'Unknown'}
+    // Bounded search only when no ID made it back to the app.
+    const recent=await connection.getSignaturesForAddress(key(wallet),{limit:5},'confirmed')
+    const results=await Promise.allSettled(recent.map(r=>read(r.signature)))
+    const match=results.find(r=>r.status==='fulfilled'&&r.value)
+    if(match)return match.value
+    if(results.some(r=>r.status==='rejected'))throw Error('Metadata unavailable')
+    return {status:'Unknown'}
+  }catch{fail(503,'Wallet receipt temporarily unavailable')}
+}
+
 async function readiness({q,wallet,db,fail}) {
   const {inputMint,outputMint}=q
   if(!validAddress(inputMint)||!validAddress(outputMint)||inputMint===outputMint)fail(400,'Invalid Solana pair')
@@ -531,6 +560,7 @@ export async function handle(ctx) {
   const {path,method,actor,wallet,body,fail,cg,q,ai}=ctx
   if(method==='GET' && path==='/swap/readiness')return readiness(ctx)
   if(method==='POST' && path==='/swap/status')return receiptStatus(ctx)
+  if(method==='POST' && path==='/swap/reconcile')return reconcileWalletSwap(ctx)
   if (method==='GET' && path==='/swap/assets') {
     const term=String(q.q||'').trim()
     if(!term || term.length>64)fail(400,'Invalid token')
